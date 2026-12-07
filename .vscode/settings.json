@@ -1,0 +1,11 @@
+{
+  "files.exclude": {
+    "**/.agents": true,
+    "**/.tmp": true,
+    "**/node_modules": true,
+    "**/.env.local": true,
+    "**/.env.localpreview": true,
+    "**/.env.production": true,
+    "**/.vscode": true
+  }
+}

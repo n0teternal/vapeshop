@@ -2,6 +2,13 @@
 
 Каркас Telegram Mini App: React + Vite + TypeScript + Tailwind + `react-router-dom`.
 
+## Структура
+
+- `apps/` — frontend и API.
+- `supabase/` — схема базы и SQL-обновления.
+- `data/imports/` — файлы для разовых импортов, разложенные по дате и источнику.
+- `docs/database/` — справочные схемы backend-части.
+
 Сейчас:
 - 18+ гейт + выбор доступного города (persist в `localStorage`)
 - корзина (persist в `localStorage`)
