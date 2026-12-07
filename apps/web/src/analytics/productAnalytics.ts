@@ -6,6 +6,7 @@ export type ProductAnalyticsEventName =
   | "cart_add"
   | "checkout_view"
   | "order_created"
+  | "referral_cta_click"
   | "referral_view"
   | "referral_share";
 

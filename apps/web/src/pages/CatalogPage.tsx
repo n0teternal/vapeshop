@@ -1483,6 +1483,7 @@ export function CatalogPage({ mode = "catalog" }: { mode?: CatalogPageMode } = {
         <Link
           to="/referrals"
           className="group mt-4 block rounded-2xl border border-primary/25 bg-primary/[0.075] p-4 transition-colors hover:border-primary/45 hover:bg-primary/[0.11]"
+          onClick={() => trackProductEvent("referral_cta_click", state.city)}
         >
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-[0_8px_20px_rgba(0,164,255,0.2)]">

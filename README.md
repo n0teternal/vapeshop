@@ -143,6 +143,8 @@ Dashboard → **SQL Editor** → выполните:
 - `supabase/alter_customer_password_auth.sql` (базовая подготовка аккаунтов сайта; старые email-аккаунты сохраняются)
 - `supabase/alter_product_recommendations.sql` (популярные и персональные рекомендации по успешным заказам)
 - `supabase/alter_product_analytics.sql` (DAU/воронка Mini App и редкая оценка оформления после заказа)
+- `supabase/alter_referral_analytics.sql` (события воронки рефералки)
+- `supabase/alter_referral_cta_analytics.sql` (клик по большой карточке «Пригласить друга» на главной)
 
 ## Вход на сайте по номеру телефона и паролю
 

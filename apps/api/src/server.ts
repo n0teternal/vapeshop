@@ -97,6 +97,7 @@ const PRODUCT_ANALYTICS_EVENT_NAMES = [
   "cart_add",
   "checkout_view",
   "order_created",
+  "referral_cta_click",
   "referral_view",
   "referral_share",
 ] as const;

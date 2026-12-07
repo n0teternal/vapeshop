@@ -1,11 +1,10 @@
-import { UserPlus } from "lucide-react";
+import { ChevronDown, UserPlus } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, apiGet } from "../api/client";
 import { trackProductEvent } from "../analytics/productAnalytics";
 import { Alert, AlertDescription } from "../components/ui/alert";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { useAppState } from "../state/AppStateProvider";
@@ -228,68 +227,65 @@ export function ReferralPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Рефералка</h2>
-        <Badge variant="secondary">Код: {firstPage.referralCode}</Badge>
-      </div>
+      <section className="rounded-[1.75rem] border border-primary/35 bg-primary/[0.07] p-5 shadow-[0_18px_38px_-30px_rgba(0,164,255,0.75)]">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Приглашай — получай</p>
+        <h2 className="mt-2 text-2xl font-bold tracking-[-0.035em] text-foreground">Пригласи друга</h2>
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">
+          Другу — <span className="font-semibold text-foreground">{reward.inviteeDiscountPercent}% на первый заказ</span>.
+          <br />
+          Тебе — <span className="font-semibold text-primary">+{reward.inviter} баллов</span> после его первого заказа.
+        </p>
 
-      <Card className="border-primary/60 bg-primary/10">
-        <CardContent className="p-4">
-          <div className="text-sm font-semibold leading-6 text-foreground">
-            Приглашённый получает <span className="text-primary">{reward.inviteeDiscountPercent}%</span>{" "}
-            на первый заказ. Когда он успешно заберёт первый заказ, вам начислится{" "}
-            <span className="text-primary">+{reward.inviter} баллов</span>.
+        <div className="mt-6 grid gap-3">
+          <Button
+            type="button"
+            size="lg"
+            className="h-14 text-base font-semibold"
+            disabled={!hasPublicReferralLink}
+            onClick={() => handleInvite(firstPage.referralLink)}
+          >
+            <UserPlus className="h-5 w-5" />
+            Пригласить друга
+          </Button>
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            className="h-12 text-sm font-semibold"
+            onClick={() => void handleCopy(firstPage.referralLink)}
+          >
+            {copyState === "ok"
+              ? "Ссылка скопирована"
+              : copyState === "error"
+                ? "Не удалось скопировать"
+                : "Скопировать ссылку"}
+          </Button>
+        </div>
+
+        <p className="mt-4 text-center text-xs leading-5 text-muted-foreground">
+          Баллы действуют {reward.pointsExpireAfterDays} дней и покрывают до {reward.pointsMaxSpendPercent}% корзины.
+        </p>
+      </section>
+
+      <details className="group rounded-2xl border border-border/75 bg-card/75 px-4">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 [&::-webkit-details-marker]:hidden">
+          <div>
+            <div className="text-sm font-semibold text-foreground">Баланс и приглашённые</div>
+            <div className="mt-0.5 text-xs text-muted-foreground">
+              {firstPage.pointsBalance} баллов · приглашённых: {referralRows.length}
+            </div>
           </div>
-          <div className="mt-2 text-xs leading-5 text-muted-foreground">
-            Каждые начисленные баллы действуют {reward.pointsExpireAfterDays} дней. Новый заказ не продлевает срок уже начисленных баллов. Ими можно оплатить до{" "}
-            {reward.pointsMaxSpendPercent}% корзины.
-          </div>
-        </CardContent>
-      </Card>
+          <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+        </summary>
 
-      <Card className="border-border/80 bg-card/90">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Ваш баланс</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="text-2xl font-bold">{firstPage.pointsBalance} баллов</div>
-
+        <div className="space-y-4 border-t border-border/65 py-4">
           {firstPage.pointsNextExpiresAt ? (
-            <div className="text-xs text-muted-foreground">
+            <div className="text-xs leading-5 text-muted-foreground">
               Ближайшая часть баллов сгорит {formatDate(firstPage.pointsNextExpiresAt)}.
             </div>
           ) : null}
 
-          <div className="rounded-xl border border-border/70 bg-background p-3 text-xs">
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void handleCopy(firstPage.referralLink)}
-              >
-                {copyState === "ok"
-                  ? "Скопировано"
-                  : copyState === "error"
-                    ? "Ошибка копирования"
-                    : "Скопировать ссылку"}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="inline-flex items-center gap-2"
-                disabled={!hasPublicReferralLink}
-                onClick={() => handleInvite(firstPage.referralLink)}
-              >
-                <UserPlus className="h-4 w-4" />
-                Пригласить реферала
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="border-border/80 bg-card/90">
+          <Card className="border-border/80 bg-card/90">
         <CardHeader className="pb-2">
           <CardTitle className="text-base">История баллов</CardTitle>
         </CardHeader>
@@ -321,9 +317,9 @@ export function ReferralPage() {
             ))
           )}
         </CardContent>
-      </Card>
+          </Card>
 
-      <Card className="border-border/80 bg-card/90">
+          <Card className="border-border/80 bg-card/90">
         <CardHeader className="pb-2">
           <CardTitle className="text-base">Ваши приглашенные</CardTitle>
         </CardHeader>
@@ -367,7 +363,9 @@ export function ReferralPage() {
             </Button>
           ) : null}
         </CardContent>
-      </Card>
+          </Card>
+        </div>
+      </details>
 
       {errorMessage ? (
         <Alert variant="destructive">
