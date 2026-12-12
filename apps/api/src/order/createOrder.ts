@@ -36,6 +36,7 @@ export type DeliveryLocationPayload = {
 };
 
 export type CreateOrderPayload = {
+  clientRequestId?: string | null;
   citySlug: CitySlug;
   deliveryMethod: string;
   phone: string | null;
@@ -63,7 +64,9 @@ type CreateOrderResult = {
   orderId: string;
   totalPrice: number;
   lines: OrderLine[];
-  telegramMessage: TelegramOrderMessage;
+  telegramMessage: TelegramOrderMessage | null;
+  alreadyCreated: boolean;
+  notified: boolean;
 };
 
 type InventoryRow = {
@@ -203,6 +206,102 @@ async function rollbackReservedInventory(params: {
   }
 }
 
+type ExistingOrderRequestRow = {
+  id: string;
+  total_price: unknown;
+  total_after_discount: unknown;
+  notify_sent_at: string | null;
+  client_request_completed_at: string | null;
+};
+
+async function findExistingOrderRequest(params: {
+  supabase: ReturnType<typeof createServiceSupabaseClient>;
+  tgUserId: number;
+  requestId: string;
+}): Promise<ExistingOrderRequestRow | null> {
+  const { data, error } = await params.supabase
+    .from("orders")
+    .select("id,total_price,total_after_discount,notify_sent_at,client_request_completed_at")
+    .eq("tg_user_id", params.tgUserId)
+    .eq("client_request_id", params.requestId)
+    .maybeSingle();
+
+  if (error) {
+    throw new HttpError(500, "DB", `Failed to check order request: ${error.message}`);
+  }
+
+  return (data ?? null) as ExistingOrderRequestRow | null;
+}
+
+async function waitForCompletedOrderRequest(params: {
+  supabase: ReturnType<typeof createServiceSupabaseClient>;
+  tgUserId: number;
+  requestId: string;
+}): Promise<ExistingOrderRequestRow | null> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const existing = await findExistingOrderRequest(params);
+    if (!existing || existing.client_request_completed_at) return existing;
+    await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  }
+
+  return findExistingOrderRequest(params);
+}
+
+function existingOrderResult(order: ExistingOrderRequestRow): CreateOrderResult {
+  const total = Number(order.total_after_discount ?? order.total_price);
+  return {
+    orderId: order.id,
+    totalPrice: Number.isFinite(total) ? total : 0,
+    lines: [],
+    telegramMessage: null,
+    alreadyCreated: true,
+    notified: order.notify_sent_at !== null,
+  };
+}
+
+function isOrderRequestIdConflict(error: {
+  code?: string;
+  message?: string;
+  details?: string | null;
+}): boolean {
+  const text = `${error.message ?? ""} ${error.details ?? ""}`.toLowerCase();
+  return error.code === "23505" && text.includes("orders_customer_request_id_uq");
+}
+
+async function cleanupFailedOrderCreation(params: {
+  supabase: ReturnType<typeof createServiceSupabaseClient>;
+  orderId?: string;
+  couponId: string | null;
+  cityId: number;
+  reservations: ReservedInventory[];
+}): Promise<void> {
+  if (params.orderId) {
+    try {
+      const { error } = await params.supabase.from("orders").delete().eq("id", params.orderId);
+      if (error) {
+        console.error("Failed to delete incomplete order", {
+          orderId: params.orderId,
+          error: error.message,
+        });
+      }
+    } catch (error) {
+      console.error("Failed to delete incomplete order", { orderId: params.orderId, error });
+    }
+  }
+
+  try {
+    await releaseDiscountUsage(params.couponId);
+  } catch (error) {
+    console.error("Failed to release discount after order error", { orderId: params.orderId, error });
+  }
+
+  await rollbackReservedInventory({
+    supabase: params.supabase,
+    cityId: params.cityId,
+    reservations: params.reservations,
+  });
+}
+
 async function resolveOrderTgUser(params: {
   supabase: ReturnType<typeof createServiceSupabaseClient>;
   tgUser: TgUser;
@@ -276,6 +375,23 @@ export async function createOrder(params: {
     supabase,
     tgUser: params.tgUser,
   });
+
+  if (params.payload.clientRequestId) {
+    const existingOrder = await waitForCompletedOrderRequest({
+      supabase,
+      tgUserId: effectiveTgUser.id,
+      requestId: params.payload.clientRequestId,
+    });
+    if (existingOrder?.client_request_completed_at) return existingOrderResult(existingOrder);
+    if (existingOrder) {
+      throw new HttpError(
+        503,
+        "ORDER_REQUEST_IN_PROGRESS",
+        "Order request is still in progress",
+      );
+    }
+  }
+
   const requested = normalizeItems(params.payload.items);
   const productIds = Array.from(requested.keys());
   const discountsAllowed = areDiscountsAllowedForDeliveryMethod(
@@ -519,6 +635,7 @@ export async function createOrder(params: {
     coupon_discount_amount: couponDiscountAmount,
     discount_amount: discountAmount,
     total_after_discount: totalAfterDiscount,
+    client_request_id: params.payload.clientRequestId ?? null,
     // Let DB assign default status.
   };
 
@@ -529,18 +646,35 @@ export async function createOrder(params: {
     .single();
 
   if (orderError) {
-    await releaseDiscountUsage(promoReservation?.code);
-    await rollbackReservedInventory({
+    await cleanupFailedOrderCreation({
       supabase,
+      couponId: promoReservation?.code ?? null,
       cityId: city.id,
       reservations,
     });
+
+    if (params.payload.clientRequestId && isOrderRequestIdConflict(orderError)) {
+      const existingOrder = await waitForCompletedOrderRequest({
+        supabase,
+        tgUserId: effectiveTgUser.id,
+        requestId: params.payload.clientRequestId,
+      });
+      if (existingOrder?.client_request_completed_at) return existingOrderResult(existingOrder);
+      if (existingOrder) {
+        throw new HttpError(
+          503,
+          "ORDER_REQUEST_IN_PROGRESS",
+          "Order request is still in progress",
+        );
+      }
+    }
+
     throw new HttpError(500, "DB", `Failed to create order: ${orderError.message}`);
   }
   if (!createdOrder) {
-    await releaseDiscountUsage(promoReservation?.code);
-    await rollbackReservedInventory({
+    await cleanupFailedOrderCreation({
       supabase,
+      couponId: promoReservation?.code ?? null,
       cityId: city.id,
       reservations,
     });
@@ -557,11 +691,10 @@ export async function createOrder(params: {
   const { error: orderItemsError } = await supabase.from("order_items").insert(orderItemsRows);
 
   if (orderItemsError) {
-    // Best-effort cleanup to avoid dangling order without items.
-    await supabase.from("orders").delete().eq("id", createdOrder.id);
-    await releaseDiscountUsage(promoReservation?.code);
-    await rollbackReservedInventory({
+    await cleanupFailedOrderCreation({
       supabase,
+      orderId: createdOrder.id,
+      couponId: promoReservation?.code ?? null,
       cityId: city.id,
       reservations,
     });
@@ -580,12 +713,10 @@ export async function createOrder(params: {
       );
 
     if (reservationError) {
-      // Deleting the order also deletes its order items and any partially
-      // inserted reservation rows via the foreign-key cascade.
-      await supabase.from("orders").delete().eq("id", createdOrder.id);
-      await releaseDiscountUsage(promoReservation?.code);
-      await rollbackReservedInventory({
+      await cleanupFailedOrderCreation({
         supabase,
+        orderId: createdOrder.id,
+        couponId: promoReservation?.code ?? null,
         cityId: city.id,
         reservations,
       });
@@ -605,10 +736,10 @@ export async function createOrder(params: {
         pointsToSpend: discountAmount,
       });
     } catch (e) {
-      await supabase.from("orders").delete().eq("id", createdOrder.id);
-      await releaseDiscountUsage(promoReservation?.code);
-      await rollbackReservedInventory({
+      await cleanupFailedOrderCreation({
         supabase,
+        orderId: createdOrder.id,
+        couponId: promoReservation?.code ?? null,
         cityId: city.id,
         reservations,
       });
@@ -616,10 +747,29 @@ export async function createOrder(params: {
     }
   }
 
+  if (params.payload.clientRequestId) {
+    const { error: completionError } = await supabase
+      .from("orders")
+      .update({ client_request_completed_at: new Date().toISOString() })
+      .eq("id", createdOrder.id)
+      .eq("client_request_id", params.payload.clientRequestId);
+    if (completionError) {
+      // The order itself is already complete. Keep it successful and leave the
+      // request id reserved so a retry cannot create a duplicate order.
+      console.error("Failed to mark order request complete", {
+        orderId: createdOrder.id,
+        requestId: params.payload.clientRequestId,
+        error: completionError.message,
+      });
+    }
+  }
+
   return {
     orderId: createdOrder.id,
     totalPrice: totalAfterDiscount,
     lines,
+    alreadyCreated: false,
+    notified: false,
     telegramMessage: buildOrderTelegramMessage({
       status: "new",
       cityName: city.name,

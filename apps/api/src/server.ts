@@ -476,6 +476,19 @@ function parseOrderRequestBody(value: unknown): OrderRequestBody {
   );
   const deliveryLocation = parseOptionalDeliveryLocation(value.deliveryLocation);
   const couponCode = parseOptionalTrimmedString(value.couponCode, "couponCode");
+  const clientRequestIdRaw = value.clientRequestId;
+  let clientRequestId: string | null = null;
+  if (clientRequestIdRaw !== undefined && clientRequestIdRaw !== null) {
+    if (
+      typeof clientRequestIdRaw !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        clientRequestIdRaw.trim(),
+      )
+    ) {
+      throw new HttpError(400, "BAD_REQUEST", "clientRequestId must be a UUID");
+    }
+    clientRequestId = clientRequestIdRaw.trim().toLowerCase();
+  }
 
   if (isDeliveryAddressMethod(normalizedDeliveryMethod) && address === null) {
     throw new HttpError(400, "BAD_REQUEST", "Укажите адрес для доставки.");
@@ -616,6 +629,7 @@ function parseOrderRequestBody(value: unknown): OrderRequestBody {
         ? deliveryLocation
         : null,
     couponCode,
+    clientRequestId,
     pointsToSpend,
     items,
   };
@@ -1886,6 +1900,7 @@ app.post<{ Body: unknown; Reply: ErrorResponse | SuccessResponse }>(
           deliveryTimeSlot: body.deliveryTimeSlot,
           deliveryLocation,
           couponCode: body.couponCode,
+          clientRequestId: body.clientRequestId ?? null,
           pointsToSpend: body.pointsToSpend,
           items: body.items,
         },
@@ -1896,6 +1911,19 @@ app.post<{ Body: unknown; Reply: ErrorResponse | SuccessResponse }>(
         allowPromoPrices: true,
       });
 
+      if (order.alreadyCreated) {
+        return reply.code(200).send({
+          ok: true,
+          orderId: order.orderId,
+          notified: order.notified,
+        });
+      }
+
+      const telegramMessage = order.telegramMessage;
+      if (!telegramMessage) {
+        throw new HttpError(500, "DB", "Created order is missing its notification message");
+      }
+
       const chatIds = pickTelegramChatIdsForOrder({
         citySlug: body.citySlug,
         tgUserId: orderUser.id,
@@ -1903,8 +1931,8 @@ app.post<{ Body: unknown; Reply: ErrorResponse | SuccessResponse }>(
       const notificationResult = await sendOrderNotificationToChats({
         botToken: config.telegram.botToken,
         chatIds,
-        text: order.telegramMessage.text,
-        replyMarkup: order.telegramMessage.reply_markup,
+        text: telegramMessage.text,
+        replyMarkup: telegramMessage.reply_markup,
         logger: request.log,
       });
       const { sentMessages, fallbackWithoutMarkupChatIds } = notificationResult;

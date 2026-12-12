@@ -136,6 +136,7 @@ Dashboard → **SQL Editor** → выполните:
 - `supabase/alter_promotion_rules.sql` (правила автоматических скидок и типы акций)
 - `supabase/alter_staff_inventory.sql` (остатки сотрудников и движения продаж)
 - `supabase/alter_order_inventory_reservations.sql` (безопасное резервирование и возврат конечных остатков)
+- `supabase/alter_order_request_idempotency.sql` (безопасный повтор отправки заказа без создания дубля)
 - `supabase/alter_order_completion_inventory.sql` (завершение заказа с учётом уже зарезервированного остатка)
 - `supabase/alter_inventory_integrity.sql` (обязательный остаток у выбранного продавца, атомарная отмена и выдача товара; безопасно досчитывает подтверждённые старые продажи без резерва)
 - `supabase/alter_delivery_distance_pricing.sql` (исправляет границы тарифов доставки BLG: >3 км — 200 ₽, >5 км — 250 ₽)
@@ -145,6 +146,9 @@ Dashboard → **SQL Editor** → выполните:
 - `supabase/alter_product_analytics.sql` (DAU/воронка Mini App и редкая оценка оформления после заказа)
 - `supabase/alter_referral_analytics.sql` (события воронки рефералки)
 - `supabase/alter_referral_cta_analytics.sql` (клик по большой карточке «Пригласить друга» на главной)
+
+Перед деплоем API с повторной отправкой оформления обязательно выполните
+`supabase/alter_order_request_idempotency.sql`.
 
 ## Вход на сайте по номеру телефона и паролю
 

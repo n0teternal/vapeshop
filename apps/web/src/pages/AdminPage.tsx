@@ -261,6 +261,8 @@ type Order = {
   delivery_method: string;
   comment: string | null;
   total_price: number;
+  seller_id: number | null;
+  seller_name: string | null;
   items: OrderItem[];
 };
 
@@ -3428,6 +3430,13 @@ function AdminOrdersView() {
                     {" • "}
                     {formatDeliveryMethodLabel(o.delivery_method)}
                   </div>
+                  {o.status === "done" ? (
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      Закрыл заказ:{" "}
+                      {o.seller_name ??
+                        (o.seller_id !== null ? `сотрудник #${o.seller_id}` : "не указан")}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="flex items-center gap-2">

@@ -164,6 +164,8 @@ create table if not exists public.orders (
   payment_method text null check (payment_method in ('cash', 'card')),
   coupon_id text null,
   coupon_discount_amount numeric not null default 0,
+  client_request_id uuid null,
+  client_request_completed_at timestamptz null,
   edited_at timestamptz null,
   edit_session_expires_at timestamptz null,
   created_at timestamptz not null default now()
@@ -271,6 +273,10 @@ create index if not exists promo_codes_category_slug_idx
 
 create index if not exists orders_status_created_at_idx
   on public.orders (status, created_at desc);
+
+create unique index if not exists orders_customer_request_id_uq
+  on public.orders (tg_user_id, client_request_id)
+  where client_request_id is not null;
 
 create index if not exists orders_coupon_id_idx
   on public.orders (coupon_id)

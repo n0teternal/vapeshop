@@ -4384,7 +4384,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         const { data: orders, error: ordersError } = await supabase
           .from("orders")
           .select(
-            "id,created_at,status,city_id,tg_user_id,tg_username,delivery_method,comment,total_price",
+            "id,created_at,status,city_id,tg_user_id,tg_username,delivery_method,comment,total_price,seller_id",
           )
           .eq("status", status)
           .order("created_at", { ascending: false })
@@ -4400,20 +4400,33 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         }
 
         const orderIds = orderList.map((o) => o.id);
+        const sellerIds = Array.from(
+          new Set(
+            orderList
+              .map((o) => o.seller_id)
+              .filter((id): id is number => typeof id === "number"),
+          ),
+        );
         const cityIds = Array.from(
           new Set(orderList.map((o) => o.city_id).filter((x): x is number => typeof x === "number")),
         );
 
-        const [{ data: cities, error: citiesError }, { data: orderItems, error: orderItemsError }] =
-          await Promise.all([
-            cityIds.length > 0
-              ? supabase.from("cities").select("id,slug").in("id", cityIds)
-              : Promise.resolve({ data: [], error: null }),
-            supabase
-              .from("order_items")
-              .select("order_id,product_id,qty,unit_price")
-              .in("order_id", orderIds),
-          ]);
+        const [
+          { data: cities, error: citiesError },
+          { data: orderItems, error: orderItemsError },
+          { data: staffRows, error: staffError },
+        ] = await Promise.all([
+          cityIds.length > 0
+            ? supabase.from("cities").select("id,slug").in("id", cityIds)
+            : Promise.resolve({ data: [], error: null }),
+          supabase
+            .from("order_items")
+            .select("order_id,product_id,qty,unit_price")
+            .in("order_id", orderIds),
+          sellerIds.length > 0
+            ? supabase.from("staff_members").select("id,name").in("id", sellerIds)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
 
         if (citiesError) {
           throw new HttpError(500, "DB", `Failed to load cities: ${citiesError.message}`);
@@ -4425,8 +4438,12 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
             `Failed to load order items: ${orderItemsError.message}`,
           );
         }
+        if (staffError) {
+          request.log.warn({ err: staffError }, "Failed to load order closer names");
+        }
 
         const citySlugById = new Map((cities ?? []).map((c) => [c.id, c.slug]));
+        const staffNameById = new Map((staffRows ?? []).map((staff) => [staff.id, staff.name]));
 
         const itemsList = (orderItems ?? []) as Array<{
           order_id: string;
@@ -4483,6 +4500,8 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           delivery_method: o.delivery_method,
           comment: o.comment,
           total_price: toNumber(o.total_price, "orders.total_price"),
+          seller_id: o.seller_id,
+          seller_name: o.seller_id === null ? null : staffNameById.get(o.seller_id) ?? null,
           items: itemsByOrderId.get(o.id) ?? [],
         }));
 

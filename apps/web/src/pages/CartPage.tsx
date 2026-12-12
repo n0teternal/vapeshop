@@ -88,6 +88,9 @@ type CouponPreviewResponse = {
 
 const DEFAULT_POINTS_EXPIRE_AFTER_DAYS = 30;
 const DEFAULT_POINTS_MAX_SPEND_PERCENT = 50;
+const CHECKOUT_REQUEST_STORAGE_KEY = "vapeshop:checkout-request:v1";
+const CHECKOUT_SERVER_ERROR_MESSAGE =
+  "Не удалось подтвердить заказ. Корзина сохранена. Проверьте раздел «Мои заказы» перед повторной попыткой.";
 const BLG_JUNE_2026_DELIVERY_TIME_SLOTS = [
   "11:00-13:00",
   "13:00-15:00",
@@ -121,6 +124,109 @@ const BLG_WEEKEND_DELIVERY_TIME_SLOTS = [
 type DeliveryTimeSlot =
   | (typeof BLG_JUNE_2026_DELIVERY_TIME_SLOTS)[number]
   | (typeof BLG_WEEKEND_DELIVERY_TIME_SLOTS)[number];
+
+type CheckoutRequestIdentity = {
+  fingerprint: string;
+  requestId: string;
+};
+
+async function getCheckoutRequestIdentity(
+  payload: unknown,
+  currentIdentity: CheckoutRequestIdentity | null,
+): Promise<CheckoutRequestIdentity> {
+  const serialized = JSON.stringify(payload);
+  let fingerprint: string;
+  let canPersist = false;
+
+  try {
+    const bytes = new TextEncoder().encode(serialized);
+    const digest = await window.crypto.subtle.digest("SHA-256", bytes);
+    fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    canPersist = true;
+  } catch {
+    // Older or restricted browsers still get in-page duplicate protection.
+    fingerprint = `memory:${serialized}`;
+  }
+
+  if (currentIdentity?.fingerprint === fingerprint) return currentIdentity;
+
+  const storageKey = `${CHECKOUT_REQUEST_STORAGE_KEY}:${fingerprint}`;
+  if (canPersist) {
+    try {
+      const requestId = window.sessionStorage.getItem(storageKey);
+      if (
+        requestId &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          requestId,
+        )
+      ) {
+        return { fingerprint, requestId };
+      }
+    } catch {
+      // Replace an invalid session cache with a fresh request id.
+    }
+  }
+
+  const requestId = createRequestUuid();
+  const identity = { fingerprint, requestId };
+  if (canPersist) {
+    try {
+      window.sessionStorage.setItem(storageKey, requestId);
+    } catch {
+      // Session storage is optional; the component ref still protects retries.
+    }
+  }
+  return identity;
+}
+
+function createRequestUuid(): string {
+  if (typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
+
+  const bytes = new Uint8Array(16);
+  if (typeof window.crypto.getRandomValues === "function") {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+}
+
+function clearCheckoutRequestIdentity(identity: CheckoutRequestIdentity): void {
+  try {
+    window.sessionStorage.removeItem(
+      `${CHECKOUT_REQUEST_STORAGE_KEY}:${identity.fingerprint}`,
+    );
+  } catch {
+    // Session storage is optional.
+  }
+}
+
+async function fetchOrderWithRetry(url: string, init: RequestInit): Promise<Response> {
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch(url, init);
+      if (response.status < 500 || attempt === 1) return response;
+      await response.clone().arrayBuffer().catch(() => undefined);
+      lastError = new Error("Temporary order service error");
+    } catch (error) {
+      lastError = error;
+      if (attempt === 1) throw error;
+    }
+
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("Order request failed");
+}
 
 const BLG_ORDER_CUTOFF_BY_TIME_SLOT: Record<
   DeliveryTimeSlot,
@@ -690,6 +796,7 @@ export function CartPage() {
   const { user: websiteUser } = useCustomerAuth();
   const deliveryDateInputRef = useRef<HTMLInputElement | null>(null);
   const checkoutEventCityRef = useRef<City | null>(null);
+  const checkoutRequestIdentityRef = useRef<CheckoutRequestIdentity | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [orderSuccess, setOrderSuccess] = useState<OrderSuccessState | null>(null);
@@ -973,9 +1080,18 @@ export function CartPage() {
     setPointsLoading(true);
     setPointsError(null);
     try {
-      const data = await apiGet<ReferralOverviewBalance>(
-        "/api/referrals/overview?limit=1&offset=0",
-      );
+      let data: ReferralOverviewBalance;
+      try {
+        data = await apiGet<ReferralOverviewBalance>(
+          "/api/referrals/overview?limit=1&offset=0",
+        );
+      } catch (firstError: unknown) {
+        if (firstError instanceof ApiError && firstError.status < 500) throw firstError;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
+        data = await apiGet<ReferralOverviewBalance>(
+          "/api/referrals/overview?limit=1&offset=0",
+        );
+      }
       setPointsBalance(Math.max(0, Math.trunc(data.pointsBalance)));
       const nextExpireAfterDays = data.rewardPoints?.pointsExpireAfterDays;
       if (
@@ -1008,11 +1124,10 @@ export function CartPage() {
           setPointsEnabled(false);
           return;
         }
-        setPointsError(e.message);
-        return;
       }
-
-      setPointsError(e instanceof Error ? e.message : "Failed to load points balance");
+      setPointsBalance(0);
+      setPointsEnabled(false);
+      setPointsError("Не удалось загрузить баллы. Заказ можно оформить без их списания.");
     } finally {
       setPointsLoading(false);
     }
@@ -1250,6 +1365,11 @@ export function CartPage() {
     hasRequiredGuestPhone &&
     hasRequiredBlgDeliverySchedule &&
     (!isAddressDeliveryMethod || checkoutDraft.address.trim().length > 0);
+  const canContinueWithoutManualCoupon =
+    !orderEditSession &&
+    promoCodesAvailable &&
+    couponCode.trim().length > 0 &&
+    !couponPreview;
 
   function updateCheckoutDraft(
     patch: Partial<{
@@ -1284,6 +1404,7 @@ export function CartPage() {
   function updateCouponCode(value: string): void {
     setCouponCode(value);
     setCouponError(null);
+    setSubmitError(null);
     setCouponPreview(null);
   }
 
@@ -1303,6 +1424,7 @@ export function CartPage() {
 
     setCouponApplying(true);
     setCouponError(null);
+    setSubmitError(null);
     try {
       const data = await apiPost<CouponPreviewResponse>("/api/promocodes/preview", {
         code,
@@ -1323,9 +1445,10 @@ export function CartPage() {
     }
   }
 
-  async function submitOrder(): Promise<void> {
+  async function submitOrder(options: { withoutEnteredCoupon?: boolean } = {}): Promise<void> {
     setSubmitting(true);
     setSubmitError(null);
+    let activeCheckoutRequestIdentity: CheckoutRequestIdentity | null = null;
 
     try {
       if (!state.city) {
@@ -1412,8 +1535,11 @@ export function CartPage() {
       const couponCodeForOrder =
         !discountsAllowed || orderEditSession
           ? null
-          : couponPreview?.code ?? automaticCouponPreview?.code ?? null;
+          : options.withoutEnteredCoupon
+            ? automaticCouponPreview?.code ?? null
+            : couponPreview?.code ?? automaticCouponPreview?.code ?? null;
       if (
+        !options.withoutEnteredCoupon &&
         !orderEditSession &&
         promoCodesAvailable &&
         couponCode.trim().length > 0 &&
@@ -1438,40 +1564,56 @@ export function CartPage() {
           : `/api/orders/${orderEditSession.orderId}/edit`
         : "/api/order";
 
-      const res = await fetch(buildApiUrl(requestPath), {
+      const requestPayload = isAdminOrderEditSession
+        ? {
+            items: state.cart.map((x) => ({ productId: x.productId, qty: x.qty })),
+          }
+        : {
+            citySlug: state.city,
+            deliveryMethod: effectiveDeliveryMethod,
+            phone: trimmedPhone || null,
+            address: trimmedAddress || null,
+            comment: checkoutDraft.comment.trim() || null,
+            deliveryDate: showBlgDeliverySchedule ? checkoutDraft.deliveryDate || null : null,
+            deliveryTimeSlot: showBlgDeliverySchedule
+              ? checkoutDraft.deliveryTimeSlot || null
+              : null,
+            deliveryLocation:
+              showDeliveryMap && confirmedDeliveryMapSelection
+                ? {
+                    address: confirmedDeliveryMapSelection.address,
+                    lat: confirmedDeliveryMapSelection.lat,
+                    lon: confirmedDeliveryMapSelection.lon,
+                    distanceKm: confirmedDeliveryMapSelection.distanceKm,
+                    zone: confirmedDeliveryMapSelection.zone.id,
+                  }
+                : null,
+            couponCode: couponCodeForOrder,
+            pointsToSpend: pointsToSpendForOrder,
+            items: state.cart.map((x) => ({ productId: x.productId, qty: x.qty })),
+          };
+
+      // Only a non-sensitive hash of the payload is persisted in session storage.
+      // A retry of the same cart reuses its UUID; changed checkout details get a new one.
+      if (!orderEditSession) {
+        activeCheckoutRequestIdentity = await getCheckoutRequestIdentity(
+          requestPayload,
+          checkoutRequestIdentityRef.current,
+        );
+        checkoutRequestIdentityRef.current = activeCheckoutRequestIdentity;
+      }
+      const outgoingPayload = activeCheckoutRequestIdentity
+        ? { ...requestPayload, clientRequestId: activeCheckoutRequestIdentity.requestId }
+        : requestPayload;
+      const requestInit: RequestInit = {
         method: orderEditSession ? "PUT" : "POST",
         headers,
-        body: JSON.stringify(
-          isAdminOrderEditSession
-            ? {
-                items: state.cart.map((x) => ({ productId: x.productId, qty: x.qty })),
-              }
-            : {
-                citySlug: state.city,
-                deliveryMethod: effectiveDeliveryMethod,
-                phone: trimmedPhone || null,
-                address: trimmedAddress || null,
-                comment: checkoutDraft.comment.trim() || null,
-                deliveryDate: showBlgDeliverySchedule ? checkoutDraft.deliveryDate || null : null,
-                deliveryTimeSlot: showBlgDeliverySchedule
-                  ? checkoutDraft.deliveryTimeSlot || null
-                  : null,
-                deliveryLocation:
-                  showDeliveryMap && confirmedDeliveryMapSelection
-                    ? {
-                        address: confirmedDeliveryMapSelection.address,
-                        lat: confirmedDeliveryMapSelection.lat,
-                        lon: confirmedDeliveryMapSelection.lon,
-                        distanceKm: confirmedDeliveryMapSelection.distanceKm,
-                        zone: confirmedDeliveryMapSelection.zone.id,
-                      }
-                    : null,
-                couponCode: couponCodeForOrder,
-                pointsToSpend: pointsToSpendForOrder,
-                items: state.cart.map((x) => ({ productId: x.productId, qty: x.qty })),
-              },
-        ),
-      });
+        body: JSON.stringify(outgoingPayload),
+      };
+      const requestUrl = buildApiUrl(requestPath);
+      const res = orderEditSession
+        ? await fetch(requestUrl, requestInit)
+        : await fetchOrderWithRetry(requestUrl, requestInit);
 
       const json = (await res.json().catch(() => null)) as unknown;
       const parsed = parseOrderApiResponse(json);
@@ -1485,10 +1627,29 @@ export function CartPage() {
           !tgInitData
         ) {
           setSubmitError("Войдите в аккаунт сайта в профиле, чтобы сохранить бонусы и историю заказов.");
+        } else if (
+          couponCode.trim().length > 0 &&
+          (code.startsWith("PROMO_CODE_") || code.startsWith("COUPON_"))
+        ) {
+          setCouponPreview(null);
+          setCouponError(message);
+          setSubmitError(null);
+        } else if (res.status >= 500 || code === "INTERNAL") {
+          const requestId = /Код обращения:\s*([a-z0-9-]+)/i.exec(message)?.[1];
+          setSubmitError(
+            requestId
+              ? `${CHECKOUT_SERVER_ERROR_MESSAGE} Код обращения: ${requestId}.`
+              : CHECKOUT_SERVER_ERROR_MESSAGE,
+          );
         } else {
           setSubmitError(message);
         }
         return;
+      }
+
+      if (activeCheckoutRequestIdentity) {
+        clearCheckoutRequestIdentity(activeCheckoutRequestIdentity);
+        checkoutRequestIdentityRef.current = null;
       }
 
       if (orderEditSession) {
@@ -1513,8 +1674,13 @@ export function CartPage() {
         kind: orderEditSession ? "updated" : "created",
       });
     } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : "Network error";
-      setSubmitError(message);
+      setSubmitError(
+        e instanceof TypeError
+          ? CHECKOUT_SERVER_ERROR_MESSAGE
+          : e instanceof Error
+            ? e.message
+            : CHECKOUT_SERVER_ERROR_MESSAGE,
+      );
     } finally {
       setSubmitting(false);
     }
@@ -1994,7 +2160,7 @@ export function CartPage() {
                     value={couponCode}
                     disabled={submitting || couponApplying}
                     className="uppercase"
-                    placeholder="SALE500"
+                    placeholder="Введите промокод"
                     onChange={(e) => updateCouponCode(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -2021,7 +2187,18 @@ export function CartPage() {
               ) : null}
 
               {couponError ? (
-                <div className="text-xs text-destructive">{couponError}</div>
+                <div className="space-y-1.5 text-xs text-destructive" aria-live="polite">
+                  <div>{couponError}</div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-auto p-0 text-xs text-primary"
+                    disabled={submitting || couponApplying}
+                    onClick={() => void submitOrder({ withoutEnteredCoupon: true })}
+                  >
+                    Оформить без промокода
+                  </Button>
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -2076,8 +2253,8 @@ export function CartPage() {
                       </div>
                     ) : null}
                     {pointsError ? (
-                      <div className="text-xs text-destructive">
-                        Баллы временно недоступны: {pointsError}
+                      <div className="text-xs text-muted-foreground" aria-live="polite">
+                        {pointsError}
                       </div>
                     ) : null}
                   </>
@@ -2088,7 +2265,27 @@ export function CartPage() {
 
           {submitError ? (
             <Alert variant="destructive">
-              <AlertDescription>{submitError}</AlertDescription>
+              <AlertDescription>
+                <div className="space-y-2">
+                  <div>{submitError}</div>
+                  {canContinueWithoutManualCoupon ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="h-auto p-0 text-sm text-primary"
+                      disabled={submitting || couponApplying}
+                      onClick={() => void submitOrder({ withoutEnteredCoupon: true })}
+                    >
+                      Оформить без промокода
+                    </Button>
+                  ) : null}
+                  {submitError.startsWith(CHECKOUT_SERVER_ERROR_MESSAGE) ? (
+                    <Link to="/orders" className="block text-sm font-medium underline">
+                      Проверить мои заказы
+                    </Link>
+                  ) : null}
+                </div>
+              </AlertDescription>
             </Alert>
           ) : null}
 

@@ -557,6 +557,8 @@ export type Database = {
           edited_at: string | null;
           edit_session_expires_at: string | null;
           completed_at: string | null;
+          client_request_id: string | null;
+          client_request_completed_at: string | null;
           created_at: string;
         };
         Insert: {
@@ -583,6 +585,8 @@ export type Database = {
           edited_at?: string | null;
           edit_session_expires_at?: string | null;
           completed_at?: string | null;
+          client_request_id?: string | null;
+          client_request_completed_at?: string | null;
           created_at?: string;
         };
         Update: {
@@ -609,6 +613,8 @@ export type Database = {
           edited_at?: string | null;
           edit_session_expires_at?: string | null;
           completed_at?: string | null;
+          client_request_id?: string | null;
+          client_request_completed_at?: string | null;
           created_at?: string;
         };
         Relationships: [];

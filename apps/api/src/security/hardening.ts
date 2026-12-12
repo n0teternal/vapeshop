@@ -123,7 +123,7 @@ export function registerSecurityHardening(app: FastifyInstance): void {
     }
   });
 
-  app.addHook("onSend", async (_request, reply, payload) => {
+  app.addHook("onSend", async (request, reply, payload) => {
     reply
       .header("X-Content-Type-Options", "nosniff")
       .header("X-Frame-Options", "DENY")
@@ -147,7 +147,10 @@ export function registerSecurityHardening(app: FastifyInstance): void {
       reply.header("Cache-Control", "no-store");
       return JSON.stringify({
         ok: false,
-        error: { code: "INTERNAL", message: "An unexpected server error occurred." },
+        error: {
+          code: "INTERNAL",
+          message: `Не удалось выполнить запрос. Код обращения: ${request.id}.`,
+        },
       });
     }
 
