@@ -52,7 +52,7 @@ begin
 
   -- One statement makes a first sign-in idempotent even when the browser
   -- starts the profile bootstrap and referral bootstrap at the same time.
-  insert into public.customer_profiles (
+  insert into public.customer_profiles as cp (
     tg_user_id,
     auth_user_id,
     phone,
@@ -72,7 +72,7 @@ begin
   on conflict (auth_user_id) where auth_user_id is not null do update
     set phone = excluded.phone,
         updated_at = now()
-  returning tg_user_id into v_customer_id;
+  returning cp.tg_user_id into v_customer_id;
 
   return query
     select profile.tg_user_id, profile.phone

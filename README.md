@@ -142,6 +142,7 @@ Dashboard → **SQL Editor** → выполните:
 - `supabase/alter_delivery_distance_pricing.sql` (исправляет границы тарифов доставки BLG: >3 км — 200 ₽, >5 км — 250 ₽)
 - `supabase/alter_customer_sms_auth.sql` (базовая подготовка профилей аккаунтов сайта)
 - `supabase/alter_customer_password_auth.sql` (базовая подготовка аккаунтов сайта; старые email-аккаунты сохраняются)
+- `supabase/alter_customer_profile_rpc_ambiguity_fix.sql` (обязательное исправление ошибки `tg_user_id is ambiguous` в авторизации сайта)
 - `supabase/alter_product_recommendations.sql` (популярные и персональные рекомендации по успешным заказам)
 - `supabase/alter_product_analytics.sql` (DAU/воронка Mini App и редкая оценка оформления после заказа)
 - `supabase/alter_referral_analytics.sql` (события воронки рефералки)

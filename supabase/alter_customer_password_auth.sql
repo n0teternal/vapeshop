@@ -35,7 +35,7 @@ begin
     raise exception 'email is required' using errcode = '22004';
   end if;
 
-  insert into public.customer_profiles (
+  insert into public.customer_profiles as cp (
     tg_user_id,
     auth_user_id,
     email,
@@ -53,7 +53,7 @@ begin
   on conflict (auth_user_id) where auth_user_id is not null do update
     set email = excluded.email,
         updated_at = now()
-  returning tg_user_id into v_customer_id;
+  returning cp.tg_user_id into v_customer_id;
 
   return query
     select profile.tg_user_id, profile.email
