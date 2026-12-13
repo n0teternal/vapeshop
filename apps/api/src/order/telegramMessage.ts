@@ -45,6 +45,7 @@ type OrderMessageBaseParams = {
   couponDiscountAmount?: number;
   pointsDiscountAmount?: number;
   paymentMethod?: OrderPaymentMethod;
+  sellerName?: string | null;
   orderId: string;
 };
 
@@ -166,6 +167,9 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
   const paymentPart = params.paymentMethod
     ? `\n\u041e\u043f\u043b\u0430\u0442\u0430: <b>${escapeHtml(formatOrderPaymentMethodLabel(params.paymentMethod))}</b>`
     : "";
+  const sellerPart = params.sellerName?.trim()
+    ? `\n\u0417\u0430\u043a\u0440\u044b\u043b \u0437\u0430\u043a\u0430\u0437: <b>${escapeHtml(params.sellerName.trim())}</b>`
+    : "";
 
   const discountLines: string[] = [];
   const promotionDiscountAmount = Math.max(
@@ -206,6 +210,7 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
     `<b>Итого:</b> ${formatRub(params.totalPrice)}${totalSuffix}\n` +
     `Получение: ${escapeHtml(formatDeliveryMethodLabel(params.deliveryMethod))}` +
     paymentPart +
+    sellerPart +
     commentPart +
     `\n\nUUID: <code>${escapeHtml(params.orderId)}</code>`
   );

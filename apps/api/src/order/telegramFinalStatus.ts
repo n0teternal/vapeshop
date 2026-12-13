@@ -39,6 +39,8 @@ type OrderRow = {
   city_id: number | null;
   tg_user_id: number;
   tg_username: string | null;
+  seller_id: number | null;
+  payment_method: string | null;
   delivery_method: string;
   comment: string | null;
   total_price: unknown;
@@ -197,8 +199,9 @@ async function persistNotifyTargets(params: {
     .eq("id", params.orderId);
 }
 
-async function loadOrderContext(orderId: string): Promise<{
+async function loadOrderContext(orderId: string, logger?: LoggerLike): Promise<{
   order: OrderRow;
+  sellerName: string | null;
   city: { id: number; name: string; slug: string };
   citySlug: CitySlug;
   lines: Array<{ title: string; qty: number; unitPrice: number }>;
@@ -213,7 +216,7 @@ async function loadOrderContext(orderId: string): Promise<{
   const { data: orderData, error: orderError } = await supabase
     .from("orders")
     .select(
-      "id,status,created_at,city_id,tg_user_id,tg_username,delivery_method,comment,total_price,discount_amount,promotion_discount_amount,coupon_id,coupon_discount_amount,notify_chat_id,notify_message_id,notify_targets,edited_at",
+      "id,status,created_at,city_id,tg_user_id,tg_username,seller_id,payment_method,delivery_method,comment,total_price,discount_amount,promotion_discount_amount,coupon_id,coupon_discount_amount,notify_chat_id,notify_message_id,notify_targets,edited_at",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -228,6 +231,23 @@ async function loadOrderContext(orderId: string): Promise<{
   const order = orderData as unknown as OrderRow;
   if (order.city_id === null) {
     throw new Error(`Order ${order.id} has null city_id`);
+  }
+
+  let sellerName: string | null = null;
+  if (order.seller_id !== null) {
+    const { data: seller, error: sellerError } = await supabase
+      .from("staff_members")
+      .select("name")
+      .eq("id", order.seller_id)
+      .maybeSingle();
+    if (sellerError) {
+      logWarn(
+        logger,
+        { err: sellerError, orderId: order.id, sellerId: order.seller_id },
+        "Failed to load order closer name",
+      );
+    }
+    sellerName = seller?.name ?? `Сотрудник #${order.seller_id}`;
   }
 
   const { data: city, error: cityError } = await supabase
@@ -287,6 +307,7 @@ async function loadOrderContext(orderId: string): Promise<{
 
   return {
     order,
+    sellerName,
     city,
     citySlug,
     lines,
@@ -337,7 +358,7 @@ export async function syncFinalOrderTelegramState(params: {
   cancelledOrderChatsMode?: "auto" | "edit_only";
   logger?: LoggerLike;
 }): Promise<void> {
-  const context = await loadOrderContext(params.orderId);
+  const context = await loadOrderContext(params.orderId, params.logger);
   const isPrivateTest = isPrivateTestOrder(context.order.tg_user_id);
   const cancelledOrderChatsMode = params.cancelledOrderChatsMode ?? "auto";
   const shouldDuplicateCancelledOrderChats =
@@ -376,9 +397,15 @@ export async function syncFinalOrderTelegramState(params: {
       context.couponDiscountAmount > 0,
     orderId: context.order.id,
     isEdited: context.isEdited,
+    sellerName: params.status === "done" ? context.sellerName : null,
   };
-  if (params.status === "done" && params.paymentMethod) {
-    statusTextParams.paymentMethod = params.paymentMethod;
+  const savedPaymentMethod = context.order.payment_method;
+  const paymentMethod =
+    savedPaymentMethod === "cash" || savedPaymentMethod === "card"
+      ? savedPaymentMethod
+      : params.paymentMethod;
+  if (params.status === "done" && paymentMethod) {
+    statusTextParams.paymentMethod = paymentMethod;
   }
 
   const statusText = buildOrderStatusTelegramText(statusTextParams);
@@ -404,6 +431,8 @@ export async function syncFinalOrderTelegramState(params: {
       context.couponDiscountAmount > 0,
     orderId: context.order.id,
     isEdited: context.isEdited,
+    paymentMethod: params.status === "done" ? paymentMethod : undefined,
+    sellerName: params.status === "done" ? context.sellerName : null,
   });
 
   if (!isPrivateTest && !params.skipStatusChats && config.telegram.chatIdsOrderStatus) {
@@ -574,7 +603,7 @@ export async function syncEditedOrderTelegramState(params: {
   fallbackTarget?: NotifyTarget | null;
   logger?: LoggerLike;
 }): Promise<void> {
-  const context = await loadOrderContext(params.orderId);
+  const context = await loadOrderContext(params.orderId, params.logger);
   const isPrivateTest = isPrivateTestOrder(context.order.tg_user_id);
   const shouldRepostEditedOrder = !(await isRecentCityOrder({
     cityId: context.order.city_id ?? 0,
@@ -599,6 +628,11 @@ export async function syncEditedOrderTelegramState(params: {
     discountApplied: context.discountAmount > 0 || context.promotionDiscountAmount > 0,
     orderId: context.order.id,
     isEdited: true,
+    paymentMethod:
+      context.order.payment_method === "cash" || context.order.payment_method === "card"
+        ? context.order.payment_method
+        : undefined,
+    sellerName: context.sellerName,
   });
 
   const savedNotifyTargets = readNotifyTargets({
