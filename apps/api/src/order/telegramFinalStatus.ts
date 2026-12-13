@@ -353,6 +353,7 @@ export async function syncFinalOrderTelegramState(params: {
   orderId: string;
   status: FinalOrderStatus;
   paymentMethod?: OrderPaymentMethod;
+  closedByName?: string | null;
   fallbackTarget?: NotifyTarget | null;
   skipStatusChats?: boolean;
   cancelledOrderChatsMode?: "auto" | "edit_only";
@@ -397,6 +398,7 @@ export async function syncFinalOrderTelegramState(params: {
       context.couponDiscountAmount > 0,
     orderId: context.order.id,
     isEdited: context.isEdited,
+    closedByName: params.status === "done" ? params.closedByName ?? null : null,
     sellerName: params.status === "done" ? context.sellerName : null,
   };
   const savedPaymentMethod = context.order.payment_method;
@@ -431,7 +433,8 @@ export async function syncFinalOrderTelegramState(params: {
       context.couponDiscountAmount > 0,
     orderId: context.order.id,
     isEdited: context.isEdited,
-    paymentMethod: params.status === "done" ? paymentMethod : undefined,
+    closedByName: params.status === "done" ? params.closedByName ?? null : null,
+    ...(params.status === "done" && paymentMethod ? { paymentMethod } : {}),
     sellerName: params.status === "done" ? context.sellerName : null,
   });
 
@@ -628,10 +631,9 @@ export async function syncEditedOrderTelegramState(params: {
     discountApplied: context.discountAmount > 0 || context.promotionDiscountAmount > 0,
     orderId: context.order.id,
     isEdited: true,
-    paymentMethod:
-      context.order.payment_method === "cash" || context.order.payment_method === "card"
-        ? context.order.payment_method
-        : undefined,
+    ...(context.order.payment_method === "cash" || context.order.payment_method === "card"
+      ? { paymentMethod: context.order.payment_method }
+      : {}),
     sellerName: context.sellerName,
   });
 

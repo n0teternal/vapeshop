@@ -40,6 +40,10 @@ export type AppConfig = {
     geocoderApiKey: string | null;
     geosuggestApiKey: string | null;
   };
+  moysklad: {
+    token: string | null;
+    organizationId: string | null;
+  };
   features: {
     deliveryUpgradesEnabled: boolean;
     vvoEnabled: boolean;
@@ -264,6 +268,10 @@ export const config: AppConfig = (() => {
     yandex: {
       geocoderApiKey: readEnv("YANDEX_GEOCODER_API_KEY"),
       geosuggestApiKey: readEnv("YANDEX_GEOSUGGEST_API_KEY"),
+    },
+    moysklad: {
+      token: readEnv("MOYSKLAD_TOKEN"),
+      organizationId: readEnv("MOYSKLAD_ORGANIZATION_ID"),
     },
     features: {
       deliveryUpgradesEnabled: parseBooleanEnv("DELIVERY_UPGRADES_ENABLED", true),

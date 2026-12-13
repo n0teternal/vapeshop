@@ -36,6 +36,10 @@ import {
   PROMOTION_TYPE_BUY_POD_GET_LIQUID_CHEAPEST_FREE,
 } from "../promotions/rules.js";
 import { processReferralRewardForOrderDone } from "../referral/service.js";
+import {
+  getMoyskladOrderSyncStatus,
+  retryMoyskladOrderSync,
+} from "../integrations/moysklad.js";
 import { createServiceSupabaseClient } from "../supabase/serviceClient.js";
 import {
   applyStaffInventoryOperation,
@@ -2022,6 +2026,40 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
       try {
         const me = await requireAdmin(request);
         return reply.code(200).send(ok(me));
+      } catch (e) {
+        const { statusCode, body } = errorToResponse(e);
+        return reply.code(statusCode).send(body);
+      }
+    },
+  );
+
+  app.get<{ Params: { orderId: string }; Reply: ApiSuccess<unknown> | ApiFailure }>(
+    "/api/admin/integrations/moysklad/orders/:orderId",
+    async (request, reply) => {
+      try {
+        await requireAdmin(request);
+        const parsed = z.object({ orderId: z.string().uuid() }).safeParse(request.params);
+        if (!parsed.success) throw new HttpError(400, "BAD_REQUEST", "Invalid order ID");
+        const sync = await getMoyskladOrderSyncStatus(parsed.data.orderId);
+        if (!sync) throw new HttpError(404, "NOT_FOUND", "MoySklad sync record not found");
+        return reply.code(200).send(ok({ enabled: Boolean(config.moysklad.token), sync }));
+      } catch (e) {
+        const { statusCode, body } = errorToResponse(e);
+        return reply.code(statusCode).send(body);
+      }
+    },
+  );
+
+  app.post<{ Params: { orderId: string }; Reply: ApiSuccess<unknown> | ApiFailure }>(
+    "/api/admin/integrations/moysklad/orders/:orderId/retry",
+    async (request, reply) => {
+      try {
+        await requireAdmin(request);
+        const parsed = z.object({ orderId: z.string().uuid() }).safeParse(request.params);
+        if (!parsed.success) throw new HttpError(400, "BAD_REQUEST", "Invalid order ID");
+        const queued = await retryMoyskladOrderSync(parsed.data.orderId);
+        if (!queued) throw new HttpError(404, "NOT_FOUND", "MoySklad sync record not found");
+        return reply.code(200).send(ok({ queued: true }));
       } catch (e) {
         const { statusCode, body } = errorToResponse(e);
         return reply.code(statusCode).send(body);

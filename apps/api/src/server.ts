@@ -69,6 +69,7 @@ import { ensureTelegramWebhook } from "./telegram/webhookSetup.js";
 import { readWebsiteCustomerUser, type CustomerUser } from "./auth/customerAuth.js";
 import { normalizeRussianPhone, phoneAuthEmail } from "./auth/websitePhoneAuth.js";
 import { registerSecurityHardening } from "./security/hardening.js";
+import { startMoyskladOrderSyncWorker } from "./integrations/moysklad.js";
 
 type ApiSuccess<T> = {
   ok: true;
@@ -1987,6 +1988,8 @@ app.post<{ Body: unknown; Reply: ErrorResponse | SuccessResponse }>(
 );
 
 await app.listen({ port: config.port, host: config.host });
+
+startMoyskladOrderSyncWorker(app.log);
 
 // Best-effort: keep Telegram webhook configured in production so inline buttons work.
 try {

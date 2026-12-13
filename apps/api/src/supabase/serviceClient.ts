@@ -727,6 +727,48 @@ export type Database = {
         };
         Relationships: [];
       };
+      moysklad_order_sync: {
+        Row: {
+          order_id: string;
+          status: "pending" | "processing" | "synced" | "skipped" | "failed";
+          attempts: number;
+          next_attempt_at: string;
+          processing_started_at: string | null;
+          last_error: string | null;
+          moysklad_order_id: string | null;
+          moysklad_order_href: string | null;
+          created_at: string;
+          updated_at: string;
+          synced_at: string | null;
+        };
+        Insert: {
+          order_id: string;
+          status?: "pending" | "processing" | "synced" | "skipped" | "failed";
+          attempts?: number;
+          next_attempt_at?: string;
+          processing_started_at?: string | null;
+          last_error?: string | null;
+          moysklad_order_id?: string | null;
+          moysklad_order_href?: string | null;
+          created_at?: string;
+          updated_at?: string;
+          synced_at?: string | null;
+        };
+        Update: {
+          order_id?: string;
+          status?: "pending" | "processing" | "synced" | "skipped" | "failed";
+          attempts?: number;
+          next_attempt_at?: string;
+          processing_started_at?: string | null;
+          last_error?: string | null;
+          moysklad_order_id?: string | null;
+          moysklad_order_href?: string | null;
+          created_at?: string;
+          updated_at?: string;
+          synced_at?: string | null;
+        };
+        Relationships: [];
+      };
       admins: {
         Row: { tg_user_id: number; role: string };
         Insert: { tg_user_id: number; role?: string };
@@ -832,6 +874,10 @@ export type Database = {
           p_note?: string | null;
         };
         Returns: boolean;
+      };
+      claim_moysklad_order_sync: {
+        Args: { p_limit?: number };
+        Returns: Array<{ order_id: string; attempts: number }>;
       };
     };
     Enums: Record<string, never>;
