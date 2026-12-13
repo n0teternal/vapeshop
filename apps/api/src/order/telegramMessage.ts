@@ -45,11 +45,10 @@ type OrderMessageBaseParams = {
   couponDiscountAmount?: number;
   pointsDiscountAmount?: number;
   paymentMethod?: OrderPaymentMethod;
+  showSelectedStaffName?: boolean;
   sellerName?: string | null;
   orderId: string;
 };
-
-const STAFF_NAME_ORDER_OWNER_TG_USER_ID = 815653720;
 
 function escapeHtml(input: string): string {
   return input
@@ -170,7 +169,7 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
     ? `\n\u041e\u043f\u043b\u0430\u0442\u0430: <b>${escapeHtml(formatOrderPaymentMethodLabel(params.paymentMethod))}</b>`
     : "";
   const sellerName = params.sellerName?.trim();
-  const closerPart = params.tgUser.id === STAFF_NAME_ORDER_OWNER_TG_USER_ID && sellerName
+  const closerPart = params.showSelectedStaffName && sellerName
     ? `\n\u0417\u0430\u043a\u0440\u044b\u043b \u0437\u0430\u043a\u0430\u0437: <b>${escapeHtml(sellerName)}</b>`
     : "";
 

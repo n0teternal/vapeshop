@@ -17,6 +17,8 @@ import { isPrivateTestOrder, privateTestOrderChatIds } from "./testOrderNotifica
 
 export type FinalOrderStatus = Extract<OrderStatus, "done" | "cancelled">;
 
+const STAFF_NAME_RECIPIENT_TG_USER_ID = 815653720;
+
 export type NotifyTargetRecord = {
   chat_id: number;
   message_id: number;
@@ -89,6 +91,10 @@ function pickOrderChatIds(citySlug: CitySlug): string[] {
     return config.telegram.chatIdsVvo ?? config.telegram.chatIdsOwner;
   }
   return config.telegram.chatIdsBlg ?? config.telegram.chatIdsOwner;
+}
+
+function shouldShowSelectedStaffName(chatId: string | number): boolean {
+  return Number(chatId) === STAFF_NAME_RECIPIENT_TG_USER_ID;
 }
 
 function dedupeNotifyTargets(targets: NotifyTarget[]): NotifyTarget[] {
@@ -408,8 +414,7 @@ export async function syncFinalOrderTelegramState(params: {
     statusTextParams.paymentMethod = paymentMethod;
   }
 
-  const statusText = buildOrderStatusTelegramText(statusTextParams);
-  const orderStatusMessage = buildOrderTelegramMessage({
+  const orderMessageParams: Parameters<typeof buildOrderTelegramMessage>[0] = {
     status: params.status,
     cityName: context.city.name,
     citySlug: context.citySlug,
@@ -433,7 +438,8 @@ export async function syncFinalOrderTelegramState(params: {
     isEdited: context.isEdited,
     ...(params.status === "done" && paymentMethod ? { paymentMethod } : {}),
     sellerName: params.status === "done" ? context.sellerName : null,
-  });
+  };
+  const orderStatusMessage = buildOrderTelegramMessage(orderMessageParams);
 
   if (!isPrivateTest && !params.skipStatusChats && config.telegram.chatIdsOrderStatus) {
     for (const chatId of config.telegram.chatIdsOrderStatus) {
@@ -441,7 +447,10 @@ export async function syncFinalOrderTelegramState(params: {
         await sendMessage({
           botToken: config.telegram.botToken,
           chatId,
-          text: statusText,
+          text: buildOrderStatusTelegramText({
+            ...statusTextParams,
+            showSelectedStaffName: shouldShowSelectedStaffName(chatId),
+          }),
           replyMarkup: orderStatusMessage.reply_markup,
         });
       } catch (error) {
@@ -498,7 +507,10 @@ export async function syncFinalOrderTelegramState(params: {
             botToken: config.telegram.botToken,
             chatId: target.chatId,
             messageId: target.messageId,
-            text: orderStatusMessage.text,
+            text: buildOrderTelegramMessage({
+              ...orderMessageParams,
+              showSelectedStaffName: shouldShowSelectedStaffName(target.chatId),
+            }).text,
             replyMarkup: orderStatusMessage.reply_markup,
           });
         } catch (editError) {
@@ -525,7 +537,10 @@ export async function syncFinalOrderTelegramState(params: {
         botToken: config.telegram.botToken,
         chatId: target.chatId,
         messageId: target.messageId,
-        text: orderStatusMessage.text,
+        text: buildOrderTelegramMessage({
+          ...orderMessageParams,
+          showSelectedStaffName: shouldShowSelectedStaffName(target.chatId),
+        }).text,
         replyMarkup: orderStatusMessage.reply_markup,
       });
     } catch (error) {
@@ -560,7 +575,10 @@ export async function syncFinalOrderTelegramState(params: {
       const sent = await sendMessage({
         botToken: config.telegram.botToken,
         chatId,
-        text: orderStatusMessage.text,
+        text: buildOrderTelegramMessage({
+          ...orderMessageParams,
+          showSelectedStaffName: shouldShowSelectedStaffName(chatId),
+        }).text,
         replyMarkup: orderStatusMessage.reply_markup,
       });
       persistedTargets.push({ chatId: sent.chat.id, messageId: sent.message_id });
