@@ -50,7 +50,6 @@ type CallbackUiView = "main" | "done_confirm" | "cancel_confirm" | "contact_conf
 type ParsedCallbackQuery = {
   callbackQueryId: string;
   fromId: number;
-  fromName: string;
   data: string;
   message?: { chatId: number; messageId: number };
 };
@@ -146,16 +145,6 @@ function parseCallbackQuery(update: unknown): ParsedCallbackQuery | null {
 
   if (!callbackQueryId || !data || fromId === null) return null;
 
-  const firstName = isRecord(from) && typeof from.first_name === "string" ? from.first_name.trim() : "";
-  const lastName = isRecord(from) && typeof from.last_name === "string" ? from.last_name.trim() : "";
-  const username = isRecord(from) && typeof from.username === "string" ? from.username.trim() : "";
-  const fullName = [firstName, lastName].filter(Boolean).join(" ");
-  const fromName = fullName
-    ? `${fullName}${username ? ` (@${username.replace(/^@+/, "")})` : ""}`
-    : username
-      ? `@${username.replace(/^@+/, "")}`
-      : `ID ${fromId}`;
-
   const messageRaw = callbackQuery.message;
   let message: ParsedCallbackQuery["message"];
   if (isRecord(messageRaw)) {
@@ -173,7 +162,7 @@ function parseCallbackQuery(update: unknown): ParsedCallbackQuery | null {
     }
   }
 
-  const base: ParsedCallbackQuery = { callbackQueryId, fromId, fromName, data };
+  const base: ParsedCallbackQuery = { callbackQueryId, fromId, data };
   return message ? { ...base, message } : base;
 }
 
@@ -1193,7 +1182,6 @@ export async function registerTelegramWebhookRoutes(app: FastifyInstance): Promi
             : null,
           logger: request.log,
         };
-        if (action.status === "done") syncParams.closedByName = parsed.fromName;
         if (action.status === "done" && action.paymentMethod) {
           syncParams.paymentMethod = action.paymentMethod;
         }
