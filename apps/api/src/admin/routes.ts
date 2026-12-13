@@ -4638,7 +4638,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     "/api/admin/orders/:id/status",
     async (request, reply) => {
       try {
-        await requireAdmin(request);
+        const admin = await requireAdmin(request);
         const orderId = getParamId(request);
 
         const schema = z.object({
@@ -4681,6 +4681,11 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
             await syncFinalOrderTelegramState({
               orderId: data.id,
               status: "done",
+              closedByName: admin.firstName
+                ? `${admin.firstName}${admin.username ? ` (@${admin.username})` : ""}`
+                : admin.username
+                  ? `@${admin.username}`
+                  : `ID ${admin.tgUserId}`,
               logger: request.log,
             });
           } catch (e) {

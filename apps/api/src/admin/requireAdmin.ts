@@ -7,6 +7,7 @@ import { config } from "../config.js";
 export type AdminContext = {
   tgUserId: number;
   username: string | null;
+  firstName: string | null;
   role: string;
 };
 
@@ -46,10 +47,12 @@ export async function requireAdmin(request: FastifyRequest): Promise<AdminContex
 
   let tgUserId: number;
   let username: string | null;
+  let firstName: string | null;
 
   if (isDevBypassAllowed && isDevAdminHeaderOn && config.dev.adminTgUserId) {
     tgUserId = config.dev.adminTgUserId;
     username = null;
+    firstName = null;
   } else {
     const initData = (getHeaderString(request, "x-telegram-init-data") ?? "").trim();
     if (!initData) {
@@ -65,11 +68,12 @@ export async function requireAdmin(request: FastifyRequest): Promise<AdminContex
 
     tgUserId = verified.user.id;
     username = verified.user.username;
+    firstName = verified.user.firstName;
   }
 
   const cachedRole = getCachedAdminRole(tgUserId);
   if (cachedRole) {
-    return { tgUserId, username, role: cachedRole };
+    return { tgUserId, username, firstName, role: cachedRole };
   }
 
   const supabase = createServiceSupabaseClient();
@@ -89,5 +93,5 @@ export async function requireAdmin(request: FastifyRequest): Promise<AdminContex
   }
 
   setCachedAdminRole(tgUserId, data.role);
-  return { tgUserId, username, role: data.role };
+  return { tgUserId, username, firstName, role: data.role };
 }
