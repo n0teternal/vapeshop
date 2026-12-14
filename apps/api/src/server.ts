@@ -44,6 +44,7 @@ import { sendOrderNotificationToChats } from "./order/sendOrderNotification.js";
 import { isPrivateTestOrder, privateTestOrderChatIds } from "./order/testOrderNotifications.js";
 import {
   buildNotifyTargetRecords,
+  resendNewOrderNotificationWithControls,
   syncEditedOrderTelegramState,
   syncFinalOrderTelegramState,
 } from "./order/telegramFinalStatus.js";
@@ -1988,6 +1989,29 @@ app.post<{ Body: unknown; Reply: ErrorResponse | SuccessResponse }>(
 );
 
 await app.listen({ port: config.port, host: config.host });
+
+const orderNotificationReplayRequest = (process.env.ORDER_NOTIFICATION_REPLAY_REQUEST ?? "").trim();
+if (orderNotificationReplayRequest) {
+  const [orderId, requestedAt, ...extra] = orderNotificationReplayRequest.split("|");
+  const isUuid =
+    typeof orderId === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId);
+  if (!isUuid || !requestedAt || extra.length > 0) {
+    app.log.error("Invalid ORDER_NOTIFICATION_REPLAY_REQUEST; expected <order UUID>|<timestamp>");
+  } else {
+    void resendNewOrderNotificationWithControls({
+      orderId,
+      requestedAt,
+      logger: app.log,
+    })
+      .then((result) => {
+        app.log.info({ orderId, ...result }, "Order notification replay task completed");
+      })
+      .catch((err) => {
+        app.log.error({ err, orderId }, "Order notification replay task failed");
+      });
+  }
+}
 
 startMoyskladOrderSyncWorker(app.log);
 

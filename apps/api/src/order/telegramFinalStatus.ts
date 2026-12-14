@@ -13,6 +13,7 @@ import {
   type OrderPaymentMethod,
   type OrderStatus,
 } from "./telegramMessage.js";
+import { sendOrderNotificationToChats } from "./sendOrderNotification.js";
 import { isPrivateTestOrder, privateTestOrderChatIds } from "./testOrderNotifications.js";
 
 export type FinalOrderStatus = Extract<OrderStatus, "done" | "cancelled">;
@@ -52,6 +53,7 @@ type OrderRow = {
   coupon_discount_amount: unknown;
   notify_chat_id: number | null;
   notify_message_id: number | null;
+  notify_sent_at: string | null;
   notify_targets: unknown;
   edited_at: string | null;
 };
@@ -222,7 +224,7 @@ async function loadOrderContext(orderId: string, logger?: LoggerLike): Promise<{
   const { data: orderData, error: orderError } = await supabase
     .from("orders")
     .select(
-      "id,status,created_at,city_id,tg_user_id,tg_username,seller_id,payment_method,delivery_method,comment,total_price,discount_amount,promotion_discount_amount,coupon_id,coupon_discount_amount,notify_chat_id,notify_message_id,notify_targets,edited_at",
+      "id,status,created_at,city_id,tg_user_id,tg_username,seller_id,payment_method,delivery_method,comment,total_price,discount_amount,promotion_discount_amount,coupon_id,coupon_discount_amount,notify_chat_id,notify_message_id,notify_sent_at,notify_targets,edited_at",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -614,6 +616,103 @@ export async function syncFinalOrderTelegramState(params: {
       "Failed to persist Telegram notify targets after final status sync",
     );
   }
+}
+
+export async function resendNewOrderNotificationWithControls(params: {
+  orderId: string;
+  requestedAt: string;
+  logger?: LoggerLike;
+}): Promise<{ alreadyProcessed: boolean; sentChatIds: number[]; failedChatIds: string[] }> {
+  const context = await loadOrderContext(params.orderId, params.logger);
+  const requestedAt = Date.parse(params.requestedAt);
+  if (!Number.isFinite(requestedAt)) throw new Error("Invalid order notification replay timestamp");
+
+  const lastSentAt = context.order.notify_sent_at
+    ? Date.parse(context.order.notify_sent_at)
+    : Number.NEGATIVE_INFINITY;
+  if (lastSentAt >= requestedAt) {
+    return { alreadyProcessed: true, sentChatIds: [], failedChatIds: [] };
+  }
+  if (context.order.status !== "new") {
+    throw new Error(`Order ${context.order.id} is not new; refusing to resend action buttons`);
+  }
+
+  const oldTargets = readNotifyTargets({
+    notifyTargets: context.order.notify_targets,
+    notifyChatId: context.order.notify_chat_id,
+    notifyMessageId: context.order.notify_message_id,
+    fallbackTarget: null,
+  });
+  if (oldTargets.length === 0) throw new Error(`Order ${context.order.id} has no saved Telegram targets`);
+
+  const message = buildOrderTelegramMessage({
+    status: "new",
+    cityName: context.city.name,
+    citySlug: context.citySlug,
+    tgUser: { id: context.order.tg_user_id, username: context.order.tg_username },
+    deliveryMethod: context.order.delivery_method,
+    comment: context.order.comment,
+    lines: context.lines,
+    totalPrice: context.totalPrice,
+    promotionDiscountAmount: context.promotionDiscountAmount,
+    couponCode: context.order.coupon_id,
+    couponDiscountAmount: context.couponDiscountAmount,
+    pointsDiscountAmount: context.discountAmount,
+    discountApplied:
+      context.discountAmount > 0 ||
+      context.promotionDiscountAmount > 0 ||
+      context.couponDiscountAmount > 0,
+    orderId: context.order.id,
+  });
+
+  const result = await sendOrderNotificationToChats({
+    botToken: config.telegram.botToken,
+    chatIds: Array.from(new Set(oldTargets.map((target) => String(target.chatId)))),
+    text: message.text,
+    replyMarkup: message.reply_markup,
+    ...(params.logger ? { logger: params.logger } : {}),
+  });
+  const newTargets = buildNotifyTargetRecords(result.sentMessages).map((target) => ({
+    chatId: target.chat_id,
+    messageId: target.message_id,
+  }));
+  if (newTargets.length === 0) {
+    throw new Error(`Failed to resend order ${context.order.id} to any Telegram chat`);
+  }
+
+  const sentChatIds = new Set(newTargets.map((target) => target.chatId));
+  const preservedOldTargets: NotifyTarget[] = [];
+  for (const target of oldTargets) {
+    if (!sentChatIds.has(target.chatId)) {
+      preservedOldTargets.push(target);
+      continue;
+    }
+    try {
+      await deleteMessage({
+        botToken: config.telegram.botToken,
+        chatId: target.chatId,
+        messageId: target.messageId,
+      });
+    } catch (error) {
+      logWarn(
+        params.logger,
+        { err: error, chatId: target.chatId, messageId: target.messageId, orderId: context.order.id },
+        "Failed to remove old order notification after resend",
+      );
+      preservedOldTargets.push(target);
+    }
+  }
+
+  await persistNotifyTargets({
+    orderId: context.order.id,
+    targets: [...newTargets, ...preservedOldTargets],
+  });
+
+  return {
+    alreadyProcessed: false,
+    sentChatIds: Array.from(sentChatIds),
+    failedChatIds: result.failedChatIds,
+  };
 }
 
 export async function syncEditedOrderTelegramState(params: {
