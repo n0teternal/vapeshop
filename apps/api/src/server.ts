@@ -1936,17 +1936,17 @@ app.post<{ Body: unknown; Reply: ErrorResponse | SuccessResponse }>(
         replyMarkup: telegramMessage.reply_markup,
         logger: request.log,
       });
-      const { sentMessages, fallbackWithoutMarkupChatIds } = notificationResult;
+      const { sentMessages, failedChatIds } = notificationResult;
       const notified = sentMessages.length > 0;
       const firstSent = sentMessages[0] ?? null;
 
-      if (fallbackWithoutMarkupChatIds.length > 0) {
-        request.log.warn(
+      if (failedChatIds.length > 0) {
+        request.log.error(
           {
             orderId: order.orderId,
-            chatIds: fallbackWithoutMarkupChatIds,
+            chatIds: failedChatIds,
           },
-          "Order notifications sent without reply markup fallback",
+          "Order controls could not be delivered to some Telegram chats",
         );
       }
 
