@@ -147,6 +147,7 @@ Dashboard → **SQL Editor** → выполните:
 - `supabase/alter_product_analytics.sql` (DAU/воронка Mini App и редкая оценка оформления после заказа)
 - `supabase/alter_referral_analytics.sql` (события воронки рефералки)
 - `supabase/alter_referral_cta_analytics.sql` (клик по большой карточке «Пригласить друга» на главной)
+- `supabase/alter_promo_codes_hardening.sql` (минимальная сумма заказа и атомарная проверка лимита/срока промокодов)
 
 Перед деплоем API с повторной отправкой оформления обязательно выполните
 `supabase/alter_order_request_idempotency.sql`.

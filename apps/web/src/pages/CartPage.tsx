@@ -81,6 +81,7 @@ type CouponPreviewResponse = {
   discountAmount: number;
   categorySlug: string | null;
   requiresPreviousOrder: boolean;
+  minOrderSum?: number;
   source?: "referral_first_order" | "reactivation_30d";
   label?: string;
   expiresAt?: string | null;
@@ -2183,6 +2184,9 @@ export function CartPage() {
               {appliedCouponPreview && couponDiscountAmount > 0 ? (
                 <div className="text-xs text-emerald-500">
                   {appliedCouponPreview.label ?? appliedCouponPreview.code}: -{formatPriceRub(couponDiscountAmount)}
+                  {appliedCouponPreview.minOrderSum && appliedCouponPreview.minOrderSum > 0
+                    ? ` (от ${formatPriceRub(appliedCouponPreview.minOrderSum)})`
+                    : ""}
                 </div>
               ) : null}
 

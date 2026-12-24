@@ -12,6 +12,7 @@ type PromoCodeRow = {
   is_active: boolean;
   requires_previous_order?: boolean | null;
   category_slug?: string | null;
+  min_order_sum?: unknown;
 };
 
 export type PromoCodePreview = {
@@ -19,6 +20,7 @@ export type PromoCodePreview = {
   discountAmount: number;
   categorySlug: string | null;
   requiresPreviousOrder: boolean;
+  minOrderSum: number;
 };
 
 export type PromoCodeReservation = PromoCodePreview;
@@ -70,10 +72,16 @@ function isOutdatedPromoCodesSchemaError(error: unknown): boolean {
   const message = typeof maybeError.message === "string" ? maybeError.message.toLowerCase() : "";
   return (
     code === "PGRST204" ||
+    code === "PGRST202" ||
     code === "42703" ||
-    ((message.includes("requires_previous_order") || message.includes("category_slug")) &&
+    ((message.includes("requires_previous_order") ||
+      message.includes("category_slug") ||
+      message.includes("min_order_sum") ||
+      message.includes("reserve_promo_code_usage") ||
+      message.includes("release_promo_code_usage")) &&
       (message.includes("schema cache") ||
         message.includes("column") ||
+        message.includes("function") ||
         message.includes("does not exist")))
   );
 }
@@ -123,6 +131,24 @@ function getPromoCodeEligibleTotal(row: PromoCodeRow, orderTotal: number, lines:
   }
 
   return eligibleTotal;
+}
+
+function getPromoCodeMinOrderSum(row: PromoCodeRow): number {
+  return Math.max(
+    0,
+    Math.trunc(numberFromUnknown(row.min_order_sum ?? 0, "promo_codes.min_order_sum")),
+  );
+}
+
+function assertPromoCodeMinimumOrderSum(row: PromoCodeRow, orderTotal: number): void {
+  const minOrderSum = getPromoCodeMinOrderSum(row);
+  if (Math.max(0, Math.trunc(orderTotal)) < minOrderSum) {
+    throw new HttpError(
+      400,
+      "PROMO_CODE_MIN_ORDER_SUM",
+      `Промокод действует при сумме товаров от ${minOrderSum} ₽.`,
+    );
+  }
 }
 
 function getPromoDiscountAmount(row: PromoCodeRow, orderTotal: number, lines: PromoCodeLine[]): number {
@@ -178,7 +204,7 @@ async function loadPromoCode(code: string): Promise<PromoCodeRow> {
   const { data, error } = await supabase
     .from("promo_codes")
     .select(
-      "code,discount_amount,starts_at,ends_at,max_uses,used_count,is_active,requires_previous_order,category_slug",
+      "code,discount_amount,starts_at,ends_at,max_uses,used_count,is_active,requires_previous_order,category_slug,min_order_sum",
     )
     .eq("code", code)
     .maybeSingle();
@@ -191,7 +217,7 @@ async function loadPromoCode(code: string): Promise<PromoCodeRow> {
       throw new HttpError(
         500,
         "PROMO_CODES_SCHEMA_OUTDATED",
-        "Схема промокодов устарела. Выполните supabase/alter_promo_codes.sql.",
+        "Схема промокодов устарела. Выполните supabase/alter_promo_codes_hardening.sql.",
       );
     }
     throw new HttpError(500, "DB", `Failed to load promo code: ${error.message}`);
@@ -217,6 +243,7 @@ export async function previewPromoCode(params: {
   const row = await loadPromoCode(normalizedCode);
   assertPromoCodeCanBeUsed(row, Date.now());
   await assertPromoCodeCustomerCanUse({ row, tgUserId: params.tgUserId });
+  assertPromoCodeMinimumOrderSum(row, params.orderTotal);
   const discountAmount = getPromoDiscountAmount(row, params.orderTotal, params.lines ?? []);
   if (discountAmount <= 0) {
     throw new HttpError(400, "PROMO_CODE_ZERO_DISCOUNT", "Промокод не дает скидку для этой корзины.");
@@ -227,6 +254,7 @@ export async function previewPromoCode(params: {
     discountAmount,
     categorySlug: getPromoCodeCategorySlug(row),
     requiresPreviousOrder: row.requires_previous_order === true,
+    minOrderSum: getPromoCodeMinOrderSum(row),
   };
 }
 
@@ -242,28 +270,32 @@ export async function reservePromoCode(params: {
   const row = await loadPromoCode(normalizedCode);
   assertPromoCodeCanBeUsed(row, Date.now());
   await assertPromoCodeCustomerCanUse({ row, tgUserId: params.tgUserId });
+  assertPromoCodeMinimumOrderSum(row, params.orderTotal);
   const discountAmount = getPromoDiscountAmount(row, params.orderTotal, params.lines ?? []);
   if (discountAmount <= 0) {
     throw new HttpError(400, "PROMO_CODE_ZERO_DISCOUNT", "Промокод не дает скидку для этой корзины.");
   }
 
   const supabase = createServiceSupabaseClient();
-  const { data, error } = await supabase
-    .from("promo_codes")
-    .update({
-      used_count: row.used_count + 1,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("code", row.code)
-    .eq("used_count", row.used_count)
-    .lt("used_count", row.max_uses)
-    .select("code")
-    .maybeSingle();
+  const { data, error } = await supabase.rpc("reserve_promo_code_usage", {
+    p_code: row.code,
+  });
 
   if (error) {
+    if (isOutdatedPromoCodesSchemaError(error)) {
+      throw new HttpError(
+        500,
+        "PROMO_CODES_SCHEMA_OUTDATED",
+        "Схема промокодов устарела. Выполните supabase/alter_promo_codes_hardening.sql.",
+      );
+    }
     throw new HttpError(500, "DB", `Failed to reserve promo code: ${error.message}`);
   }
-  if (!data) {
+  if (data !== true) {
+    // Give an accurate response if the code changed state in the tiny interval
+    // between the validation above and the atomic reservation in PostgreSQL.
+    const latestRow = await loadPromoCode(row.code);
+    assertPromoCodeCanBeUsed(latestRow, Date.now());
     throw new HttpError(409, "PROMO_CODE_CONFLICT", "Промокод только что использовали. Попробуйте еще раз.");
   }
 
@@ -272,6 +304,7 @@ export async function reservePromoCode(params: {
     discountAmount,
     categorySlug: getPromoCodeCategorySlug(row),
     requiresPreviousOrder: row.requires_previous_order === true,
+    minOrderSum: getPromoCodeMinOrderSum(row),
   };
 }
 
@@ -280,20 +313,17 @@ export async function releasePromoCodeUsage(code: string | null | undefined): Pr
   if (!normalizedCode) return;
 
   const supabase = createServiceSupabaseClient();
-  const { data } = await supabase
-    .from("promo_codes")
-    .select("code,used_count")
-    .eq("code", normalizedCode)
-    .maybeSingle();
-
-  if (!data || data.used_count <= 0) return;
-
-  await supabase
-    .from("promo_codes")
-    .update({
-      used_count: data.used_count - 1,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("code", normalizedCode)
-    .eq("used_count", data.used_count);
+  const { error } = await supabase.rpc("release_promo_code_usage", {
+    p_code: normalizedCode,
+  });
+  if (error) {
+    if (isOutdatedPromoCodesSchemaError(error)) {
+      throw new HttpError(
+        500,
+        "PROMO_CODES_SCHEMA_OUTDATED",
+        "Схема промокодов устарела. Выполните supabase/alter_promo_codes_hardening.sql.",
+      );
+    }
+    throw new HttpError(500, "DB", `Failed to release promo code: ${error.message}`);
+  }
 }

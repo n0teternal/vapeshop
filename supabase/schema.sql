@@ -115,6 +115,7 @@ create table if not exists public.promo_codes (
   is_active boolean not null default true,
   requires_previous_order boolean not null default false,
   category_slug text null,
+  min_order_sum numeric not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (btrim(code) <> ''),
@@ -123,6 +124,7 @@ create table if not exists public.promo_codes (
   check (used_count >= 0),
   check (used_count <= max_uses),
   check (category_slug is null or btrim(category_slug) <> ''),
+  check (min_order_sum >= 0),
   check (ends_at >= starts_at)
 );
 
@@ -271,6 +273,48 @@ create index if not exists promo_codes_category_slug_idx
   on public.promo_codes (category_slug)
   where category_slug is not null;
 
+-- The predicate and increment happen in one UPDATE. A global promo code can
+-- therefore never exceed its limit or be reserved after its end timestamp,
+-- including when several checkouts happen at once.
+create or replace function public.reserve_promo_code_usage(p_code text)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $$
+begin
+  update public.promo_codes
+     set used_count = used_count + 1,
+         updated_at = now()
+   where code = p_code
+     and is_active = true
+     and starts_at <= now()
+     and ends_at >= now()
+     and used_count < max_uses;
+
+  return found;
+end;
+$$;
+
+-- A cancelled order returns one usage. The decrement itself is atomic, so
+-- concurrent cancellations cannot lose a returned usage.
+create or replace function public.release_promo_code_usage(p_code text)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $$
+begin
+  update public.promo_codes
+     set used_count = used_count - 1,
+         updated_at = now()
+   where code = p_code
+     and used_count > 0;
+
+  return found;
+end;
+$$;
+
 create index if not exists orders_status_created_at_idx
   on public.orders (status, created_at desc);
 
@@ -301,6 +345,10 @@ grant select on public.inventory to anon, authenticated;
 revoke all on public.promo_products from anon, authenticated;
 revoke all on public.promotion_rules from anon, authenticated;
 revoke all on public.promo_codes from anon, authenticated;
+revoke all on function public.reserve_promo_code_usage(text) from public;
+revoke all on function public.release_promo_code_usage(text) from public;
+grant execute on function public.reserve_promo_code_usage(text) to service_role;
+grant execute on function public.release_promo_code_usage(text) to service_role;
 revoke all on public.delivery_pricing_settings from anon, authenticated;
 revoke all on public.staff_members from anon, authenticated;
 revoke all on public.staff_inventory from anon, authenticated;

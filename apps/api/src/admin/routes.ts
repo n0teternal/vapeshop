@@ -608,11 +608,12 @@ type PromoCodeAdminRow = {
   is_active: boolean;
   requires_previous_order?: boolean | null;
   category_slug?: string | null;
+  min_order_sum?: unknown;
   created_at: string;
 };
 
 const PROMO_CODE_ADMIN_SELECT =
-  "code,discount_amount,starts_at,ends_at,max_uses,used_count,is_active,requires_previous_order,category_slug,created_at";
+  "code,discount_amount,starts_at,ends_at,max_uses,used_count,is_active,requires_previous_order,category_slug,min_order_sum,created_at";
 
 const PROMOTION_RULE_ADMIN_SELECT_WITH_PRODUCT_IDS =
   "id,city_id,type,title,category_slug,brand,product_ids,starts_at,ends_at,is_active,created_at";
@@ -769,7 +770,8 @@ function isPromoCodesSchemaOutdatedError(error: unknown): boolean {
   return (
     isMissingDbObjectError(error, "promo_codes") ||
     isMissingColumnError(error, "requires_previous_order") ||
-    isMissingColumnError(error, "category_slug")
+    isMissingColumnError(error, "category_slug") ||
+    isMissingColumnError(error, "min_order_sum")
   );
 }
 
@@ -953,6 +955,7 @@ function mapPromoCodeForAdmin(row: PromoCodeAdminRow) {
       typeof row.category_slug === "string" && row.category_slug.trim().length > 0
         ? normalizePromotionCategorySlug(row.category_slug)
         : null,
+    minOrderSum: Math.max(0, Math.trunc(toNumber(row.min_order_sum ?? 0, "promo_codes.min_order_sum"))),
     createdAt: row.created_at,
   };
 }
@@ -1932,6 +1935,7 @@ export async function buildBusinessReportWorkbook(
   const createdPromoCodeRows = promoCodes.map((promoCode) => ({
     "Промокод": promoCode.code,
     "Скидка": Math.max(0, Math.trunc(toNumber(promoCode.discount_amount, "promo_codes.discount_amount"))),
+    "Мин. сумма": Math.max(0, Math.trunc(toNumber(promoCode.min_order_sum ?? 0, "promo_codes.min_order_sum"))),
     "Начало": formatReportDate(promoCode.starts_at),
     "Окончание": formatReportDate(promoCode.ends_at),
     "Лимит использований": promoCode.max_uses,
@@ -2720,7 +2724,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
             throw new HttpError(
               500,
               "DB_SCHEMA_OUTDATED",
-              "Promo codes schema is outdated. Run supabase/alter_promo_codes.sql in Supabase SQL Editor.",
+              "Promo codes schema is outdated. Run supabase/alter_promo_codes_hardening.sql in Supabase SQL Editor.",
             );
           }
           throw new HttpError(500, "DB", `Failed to load promo codes: ${error.message}`);
@@ -2748,6 +2752,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           startsAt: z.string().trim().min(1).max(80),
           endsAt: z.string().trim().min(1).max(80),
           maxUses: z.coerce.number().int().min(1).max(100_000),
+          minOrderSum: z.coerce.number().int().min(0).max(10_000_000).optional().default(0),
           requiresPreviousOrder: z.boolean().optional().default(false),
           categorySlug: z.string().trim().max(80).nullable().optional(),
         });
@@ -2787,6 +2792,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
             max_uses: parsed.data.maxUses,
             used_count: 0,
             is_active: true,
+            min_order_sum: parsed.data.minOrderSum,
             requires_previous_order: parsed.data.requiresPreviousOrder,
             category_slug: categorySlug,
             updated_at: new Date().toISOString(),

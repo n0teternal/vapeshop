@@ -191,6 +191,7 @@ type AdminPromoCode = {
   isActive: boolean;
   requiresPreviousOrder: boolean;
   categorySlug: string | null;
+  minOrderSum: number;
   createdAt: string;
 };
 
@@ -201,6 +202,8 @@ type AdminPromoCodesResponse = {
 type AdminPromoCodeDraft = {
   code: string;
   discountAmount: string;
+  hasMinOrderSum: boolean;
+  minOrderSum: string;
   startsAt: string;
   endsAt: string;
   maxUses: string;
@@ -2761,6 +2764,8 @@ function createDefaultPromoCodeDraft(): AdminPromoCodeDraft {
   return {
     code: "",
     discountAmount: "",
+    hasMinOrderSum: false,
+    minOrderSum: "",
     startsAt: getDateInputValue(),
     endsAt: getDateInputValue(7),
     maxUses: "1",
@@ -2816,8 +2821,16 @@ function AdminPromoCodesManager() {
     const code = draft.code.trim();
     const discountAmount = Number(draft.discountAmount);
     const maxUses = Number(draft.maxUses);
-    if (!code || !Number.isFinite(discountAmount) || !Number.isFinite(maxUses)) {
-      setError("Заполните код, скидку и лимит использований.");
+    const minOrderSum = draft.hasMinOrderSum ? Number(draft.minOrderSum) : 0;
+    if (
+      !code ||
+      !Number.isFinite(discountAmount) ||
+      !Number.isFinite(maxUses) ||
+      !Number.isFinite(minOrderSum) ||
+      minOrderSum < 0 ||
+      (draft.hasMinOrderSum && minOrderSum < 1)
+    ) {
+      setError("Заполните код, скидку и лимит. При включённом пороге укажите сумму от 1 ₽.");
       return;
     }
 
@@ -2828,6 +2841,7 @@ function AdminPromoCodesManager() {
       const created = await apiPost<AdminPromoCode>("/api/admin/promo-codes", {
         code,
         discountAmount,
+        minOrderSum,
         startsAt: draft.startsAt,
         endsAt: draft.endsAt,
         maxUses,
@@ -2921,6 +2935,7 @@ function AdminPromoCodesManager() {
                     </span>
                     <span>{item.usedCount}/{item.maxUses}</span>
                     <span>{formatPromoCodeCategoryScope(item.categorySlug)}</span>
+                    {item.minOrderSum > 0 ? <span>от {formatRub(item.minOrderSum)}</span> : null}
                     {item.requiresPreviousOrder ? <span>после 1-й покупки</span> : null}
                   </div>
                 </div>
@@ -3001,6 +3016,45 @@ function AdminPromoCodesManager() {
                     onChange={(e) => updateDraft({ maxUses: e.target.value })}
                   />
                 </label>
+              </div>
+
+              <div className="rounded-xl border border-border/70 bg-card/90 p-3">
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 size-4 shrink-0 accent-primary"
+                    checked={draft.hasMinOrderSum}
+                    disabled={saving}
+                    onChange={(e) => updateDraft({ hasMinOrderSum: e.target.checked })}
+                  />
+                  <span>
+                    Применять от суммы корзины
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      Промокод сработает, только когда сумма товаров достигнет указанного порога.
+                    </span>
+                  </span>
+                </label>
+
+                {draft.hasMinOrderSum ? (
+                  <label className="mt-3 grid gap-1.5 text-sm">
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      Минимальная сумма корзины, ₽
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      className="h-10 rounded-xl border border-border/70 bg-background/60 px-3 text-sm"
+                      value={draft.minOrderSum}
+                      disabled={saving}
+                      placeholder="Например, 1600"
+                      onChange={(e) => updateDraft({ minOrderSum: e.target.value })}
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      Считается по товарам после автоскидок, без доставки.
+                    </span>
+                  </label>
+                ) : null}
               </div>
 
               <label className="grid gap-1.5 text-sm">

@@ -249,6 +249,7 @@ export type Database = {
           is_active: boolean;
           requires_previous_order: boolean;
           category_slug: string | null;
+          min_order_sum: number;
           created_at: string;
           updated_at: string;
         };
@@ -262,6 +263,7 @@ export type Database = {
           is_active?: boolean;
           requires_previous_order?: boolean;
           category_slug?: string | null;
+          min_order_sum?: number;
           created_at?: string;
           updated_at?: string;
         };
@@ -275,6 +277,7 @@ export type Database = {
           is_active?: boolean;
           requires_previous_order?: boolean;
           category_slug?: string | null;
+          min_order_sum?: number;
           created_at?: string;
           updated_at?: string;
         };
@@ -878,6 +881,14 @@ export type Database = {
       claim_moysklad_order_sync: {
         Args: { p_limit?: number };
         Returns: Array<{ order_id: string; attempts: number }>;
+      };
+      reserve_promo_code_usage: {
+        Args: { p_code: string };
+        Returns: boolean;
+      };
+      release_promo_code_usage: {
+        Args: { p_code: string };
+        Returns: boolean;
       };
     };
     Enums: Record<string, never>;

@@ -8,6 +8,7 @@ create table if not exists public.promo_codes (
   max_uses int not null,
   used_count int not null default 0,
   is_active boolean not null default true,
+  min_order_sum numeric not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (btrim(code) <> ''),
@@ -15,6 +16,7 @@ create table if not exists public.promo_codes (
   check (max_uses > 0),
   check (used_count >= 0),
   check (used_count <= max_uses),
+  check (min_order_sum >= 0),
   check (ends_at >= starts_at)
 );
 
@@ -24,7 +26,8 @@ alter table public.orders
 
 alter table public.promo_codes
   add column if not exists requires_previous_order boolean not null default false,
-  add column if not exists category_slug text null;
+  add column if not exists category_slug text null,
+  add column if not exists min_order_sum numeric not null default 0;
 
 do $$
 begin
@@ -37,6 +40,20 @@ begin
     alter table public.promo_codes
       add constraint promo_codes_category_slug_check
       check (category_slug is null or btrim(category_slug) <> '');
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'promo_codes_min_order_sum_check'
+      and conrelid = 'public.promo_codes'::regclass
+  ) then
+    alter table public.promo_codes
+      add constraint promo_codes_min_order_sum_check
+      check (min_order_sum >= 0);
   end if;
 end $$;
 

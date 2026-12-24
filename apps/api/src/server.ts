@@ -1163,6 +1163,7 @@ app.post<{
         discountAmount: number;
         categorySlug: string | null;
         requiresPreviousOrder: boolean;
+        minOrderSum?: number;
       }>
     | ErrorResponse;
 }>("/api/promocodes/preview", async (request, reply) => {
