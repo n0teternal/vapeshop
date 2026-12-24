@@ -2258,15 +2258,19 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         }
 
         const productIds = (cityInventory ?? []).map((row) => row.product_id);
-        const { data: products, error: productsError } =
-          productIds.length === 0
-            ? { data: [], error: null }
-            : await supabase
-                .from("products")
-                .select("id,title,is_active")
-                .in("id", productIds)
-                .order("title", { ascending: true });
-        if (productsError) throw new HttpError(500, "DB", `Failed to load products: ${productsError.message}`);
+        const products: Array<{ id: string; title: string; is_active: boolean }> = [];
+        for (const productIdChunk of chunk(productIds, REPORT_IN_FILTER_CHUNK_SIZE)) {
+          const { data, error: productsError } = await supabase
+            .from("products")
+            .select("id,title,is_active")
+            .in("id", productIdChunk)
+            .order("title", { ascending: true });
+          if (productsError) {
+            throw new HttpError(500, "DB", `Failed to load products: ${productsError.message}`);
+          }
+          products.push(...(data ?? []));
+        }
+        products.sort((left, right) => left.title.localeCompare(right.title, "ru"));
 
         const cityQtyByProductId = new Map((cityInventory ?? []).map((row) => [row.product_id, row.stock_qty]));
         const allocationsByProductId = new Map<string, Array<{ staffId: number; stockQty: number }>>();
@@ -2280,7 +2284,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           ok({
             city,
             staff: await listStaffMembers(),
-            products: (products ?? []).map((product) => ({
+            products: products.map((product) => ({
               id: product.id,
               title: product.title,
               isActive: product.is_active,
