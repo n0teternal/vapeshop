@@ -2290,6 +2290,10 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           }),
         );
       } catch (e) {
+        request.log.error(
+          { err: e, citySlug: typeof request.query === "object" && request.query !== null ? request.query : null },
+          "Failed to load staff inventory",
+        );
         const { statusCode, body } = errorToResponse(e);
         return reply.code(statusCode).send(body);
       }
