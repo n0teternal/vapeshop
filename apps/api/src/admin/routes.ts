@@ -15,7 +15,13 @@ import {
   processOrderCashback,
 } from "../loyalty/service.js";
 import { decodeCsvBuffer } from "../import/decodeCsvBuffer.js";
-import { syncFinalOrderTelegramState } from "../order/telegramFinalStatus.js";
+import {
+  syncEditedOrderTelegramState,
+  syncFinalOrderTelegramState,
+} from "../order/telegramFinalStatus.js";
+import { cancelOrderAndRestoreInventory } from "../order/cancelOrder.js";
+import { buildCustomerConversationRequestMessage } from "../order/conversationRequest.js";
+import { sendMessage } from "../telegram/api.js";
 import { parseOrderComment } from "../order/orderComment.js";
 import {
   formatDeliveryMethodLabel,
@@ -43,7 +49,9 @@ import {
 import { createServiceSupabaseClient } from "../supabase/serviceClient.js";
 import {
   applyStaffInventoryOperation,
+  completeOrderWithStaffSale,
   issueStockToStaff,
+  listStaffAbleToCompleteOrder,
   listStaffMembers,
 } from "../staffInventory/service.js";
 import { requireAdmin } from "./requireAdmin.js";
@@ -4420,7 +4428,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         await requireAdmin(request);
 
         const querySchema = z.object({
-          status: z.enum(["new", "processing", "done"]).optional(),
+          status: z.enum(["new", "processing", "done", "cancelled"]).optional(),
           limit: z.coerce.number().int().min(1).max(200).optional(),
         });
 
@@ -4436,7 +4444,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         const { data: orders, error: ordersError } = await supabase
           .from("orders")
           .select(
-            "id,created_at,status,city_id,tg_user_id,tg_username,delivery_method,comment,total_price,seller_id",
+            "id,created_at,status,city_id,tg_user_id,tg_username,delivery_method,comment,total_price,total_before_discount,total_after_discount,promotion_discount_amount,discount_amount,coupon_id,coupon_discount_amount,payment_method,seller_id,edited_at",
           )
           .eq("status", status)
           .order("created_at", { ascending: false })
@@ -4469,7 +4477,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           { data: staffRows, error: staffError },
         ] = await Promise.all([
           cityIds.length > 0
-            ? supabase.from("cities").select("id,slug").in("id", cityIds)
+            ? supabase.from("cities").select("id,name,slug").in("id", cityIds)
             : Promise.resolve({ data: [], error: null }),
           supabase
             .from("order_items")
@@ -4494,7 +4502,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           request.log.warn({ err: staffError }, "Failed to load order closer names");
         }
 
-        const citySlugById = new Map((cities ?? []).map((c) => [c.id, c.slug]));
+        const cityById = new Map((cities ?? []).map((c) => [c.id, c]));
         const staffNameById = new Map((staffRows ?? []).map((staff) => [staff.id, staff.name]));
 
         const itemsList = (orderItems ?? []) as Array<{
@@ -4546,18 +4554,116 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           created_at: o.created_at,
           status: o.status,
           city_id: o.city_id,
-          city_slug: typeof o.city_id === "number" ? citySlugById.get(o.city_id) ?? null : null,
+          city_slug: typeof o.city_id === "number" ? cityById.get(o.city_id)?.slug ?? null : null,
+          city_name: typeof o.city_id === "number" ? cityById.get(o.city_id)?.name ?? null : null,
           tg_user_id: o.tg_user_id,
           tg_username: o.tg_username,
           delivery_method: o.delivery_method,
           comment: o.comment,
-          total_price: toNumber(o.total_price, "orders.total_price"),
+          total_price: toNumber(o.total_after_discount ?? o.total_price, "orders.total_after_discount"),
+          total_before_discount:
+            o.total_before_discount === null || o.total_before_discount === undefined
+              ? null
+              : toNumber(o.total_before_discount, "orders.total_before_discount"),
+          promotion_discount_amount: toNumber(o.promotion_discount_amount, "orders.promotion_discount_amount"),
+          discount_amount: toNumber(o.discount_amount, "orders.discount_amount"),
+          coupon_id: o.coupon_id,
+          coupon_discount_amount: toNumber(o.coupon_discount_amount, "orders.coupon_discount_amount"),
+          payment_method: o.payment_method,
+          edited_at: o.edited_at,
           seller_id: o.seller_id,
           seller_name: o.seller_id === null ? null : staffNameById.get(o.seller_id) ?? null,
           items: itemsByOrderId.get(o.id) ?? [],
         }));
 
         return reply.code(200).send(ok(result));
+      } catch (e) {
+        const { statusCode, body } = errorToResponse(e);
+        return reply.code(statusCode).send(body);
+      }
+    },
+  );
+
+  app.get<{ Params: { id: string }; Reply: ApiSuccess<unknown> | ApiFailure }>(
+    "/api/admin/orders/:id/eligible-staff",
+    async (request, reply) => {
+      try {
+        await requireAdmin(request);
+        const parsed = z.object({ id: z.string().uuid() }).safeParse(request.params);
+        if (!parsed.success) throw new HttpError(400, "BAD_REQUEST", "Invalid order ID");
+
+        const supabase = createServiceSupabaseClient();
+        const { data: order, error } = await supabase
+          .from("orders")
+          .select("id,city_id,status")
+          .eq("id", parsed.data.id)
+          .maybeSingle();
+        if (error) throw new HttpError(500, "DB", `Failed to load order: ${error.message}`);
+        if (!order) throw new HttpError(404, "NOT_FOUND", "Order not found");
+        if (order.city_id === null) throw new HttpError(409, "ORDER_CITY_MISSING", "Order city is missing");
+        if (order.status === "done" || order.status === "cancelled") {
+          throw new HttpError(409, "ORDER_FINAL", "Order is already completed or cancelled");
+        }
+
+        const staff = await listStaffAbleToCompleteOrder({
+          cityId: order.city_id,
+          orderId: order.id,
+        });
+        return reply.code(200).send(ok(staff.map((member) => ({ id: member.id, name: member.name }))));
+      } catch (e) {
+        const { statusCode, body } = errorToResponse(e);
+        return reply.code(statusCode).send(body);
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Reply: ApiSuccess<unknown> | ApiFailure }>(
+    "/api/admin/orders/:id/conversation-request",
+    async (request, reply) => {
+      try {
+        await requireAdmin(request);
+        const parsed = z.object({ id: z.string().uuid() }).safeParse(request.params);
+        if (!parsed.success) throw new HttpError(400, "BAD_REQUEST", "Invalid order ID");
+
+        const supabase = createServiceSupabaseClient();
+        const { data: order, error } = await supabase
+          .from("orders")
+          .select("id,tg_user_id,city_id")
+          .eq("id", parsed.data.id)
+          .maybeSingle();
+        if (error) throw new HttpError(500, "DB", `Failed to load order: ${error.message}`);
+        if (!order) throw new HttpError(404, "NOT_FOUND", "Order not found");
+        if (order.tg_user_id < 0) {
+          throw new HttpError(
+            409,
+            "CUSTOMER_TELEGRAM_UNAVAILABLE",
+            "Customer account does not have a Telegram chat",
+          );
+        }
+        if (order.city_id === null) throw new HttpError(409, "ORDER_CITY_MISSING", "Order city is missing");
+
+        const { data: city, error: cityError } = await supabase
+          .from("cities")
+          .select("slug")
+          .eq("id", order.city_id)
+          .maybeSingle();
+        if (cityError) throw new HttpError(500, "DB", `Failed to load city: ${cityError.message}`);
+        const citySlug = city?.slug;
+        if (citySlug !== "vvo" && citySlug !== "blg") {
+          throw new HttpError(409, "ORDER_CITY_MISSING", "Order city is not supported");
+        }
+
+        const message = buildCustomerConversationRequestMessage({
+          citySlug,
+          orderId: order.id,
+        });
+        await sendMessage({
+          botToken: config.telegram.botToken,
+          chatId: String(order.tg_user_id),
+          text: message.text,
+          replyMarkup: message.reply_markup,
+        });
+        return reply.code(200).send(ok({ sent: true }));
       } catch (e) {
         const { statusCode, body } = errorToResponse(e);
         return reply.code(statusCode).send(body);
@@ -4656,64 +4762,80 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         const orderId = getParamId(request);
 
         const schema = z.object({
-          status: z.enum(["new", "processing", "done"]),
+          status: z.enum(["new", "processing", "done", "cancelled"]),
+          paymentMethod: z.enum(["cash", "card"]).optional(),
+          staffId: z.number().int().positive().optional(),
         });
         const parsed = schema.safeParse(request.body);
         if (!parsed.success) {
           throw new HttpError(400, "BAD_REQUEST", parsed.error.issues[0]?.message ?? "Invalid body");
         }
 
+        const { status, paymentMethod, staffId } = parsed.data;
+        if (status === "done" && (!paymentMethod || !staffId)) {
+          throw new HttpError(400, "BAD_REQUEST", "Payment method and staff member are required");
+        }
+
         const supabase = createServiceSupabaseClient();
-        const { data, error } = await supabase
+        const { data: currentOrder, error: currentOrderError } = await supabase
           .from("orders")
-          .update({ status: parsed.data.status })
-          .eq("id", orderId)
           .select("id,status,tg_user_id,total_price,total_after_discount")
-          .single();
-
-        if (error) {
-          throw new HttpError(500, "DB", `Failed to update order status: ${error.message}`);
+          .eq("id", orderId)
+          .maybeSingle();
+        if (currentOrderError) {
+          throw new HttpError(500, "DB", `Failed to load order: ${currentOrderError.message}`);
         }
-        if (!data) {
-          throw new HttpError(404, "NOT_FOUND", "Order not found");
+        if (!currentOrder) throw new HttpError(404, "NOT_FOUND", "Order not found");
+        if (currentOrder.status === "done" || currentOrder.status === "cancelled") {
+          throw new HttpError(409, "ORDER_FINAL", "Order is already completed or cancelled");
         }
 
-        if (parsed.data.status === "done") {
+        if (status === "done") {
+          await completeOrderWithStaffSale({
+            orderId,
+            staffId: staffId!,
+            paymentMethod: paymentMethod!,
+          });
           try {
             await processOrderCashback({
-              tgUserId: data.tg_user_id,
-              orderId: data.id,
-              cashbackBase: toNumber(data.total_after_discount ?? data.total_price, "orders.total_after_discount"),
+              tgUserId: currentOrder.tg_user_id,
+              orderId,
+              cashbackBase: toNumber(
+                currentOrder.total_after_discount ?? currentOrder.total_price,
+                "orders.total_after_discount",
+              ),
             });
           } catch (e) {
-            request.log.error({ err: e, orderId: data.id }, "Failed to process order cashback");
+            request.log.error({ err: e, orderId }, "Failed to process order cashback");
           }
-        }
-
-        if (parsed.data.status === "done") {
           try {
-            await syncFinalOrderTelegramState({
-              orderId: data.id,
-              status: "done",
-              logger: request.log,
-            });
+            await processReferralRewardForOrderDone({ orderId });
           } catch (e) {
-            request.log.error(
-              { err: e, orderId: data.id },
-              "Failed to sync final Telegram state for done order",
-            );
+            request.log.error({ err: e, orderId }, "Failed to process referral reward");
           }
-        }
-
-        if (parsed.data.status === "done") {
           try {
-            await processReferralRewardForOrderDone({ orderId: data.id });
+            await syncFinalOrderTelegramState({ orderId, status: "done", logger: request.log });
           } catch (e) {
-            request.log.error({ err: e, orderId: data.id }, "Failed to process referral reward");
+            request.log.error({ err: e, orderId }, "Failed to sync final Telegram state for done order");
+          }
+        } else if (status === "cancelled") {
+          await cancelOrderAndRestoreInventory({ orderId, allowLockedCancellation: true });
+          try {
+            await syncFinalOrderTelegramState({ orderId, status: "cancelled", logger: request.log });
+          } catch (e) {
+            request.log.error({ err: e, orderId }, "Failed to sync final Telegram state for cancelled order");
+          }
+        } else {
+          const { error } = await supabase.from("orders").update({ status }).eq("id", orderId);
+          if (error) throw new HttpError(500, "DB", `Failed to update order status: ${error.message}`);
+          try {
+            await syncEditedOrderTelegramState({ orderId, logger: request.log });
+          } catch (e) {
+            request.log.error({ err: e, orderId }, "Failed to sync Telegram order status");
           }
         }
 
-        return reply.code(200).send(ok({ id: data.id, status: data.status }));
+        return reply.code(200).send(ok({ id: orderId, status }));
       } catch (e) {
         const { statusCode, body } = errorToResponse(e);
         return reply.code(statusCode).send(body);

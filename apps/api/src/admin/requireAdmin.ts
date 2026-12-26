@@ -3,10 +3,12 @@ import { HttpError } from "../httpError.js";
 import { createServiceSupabaseClient } from "../supabase/serviceClient.js";
 import { verifyTelegramInitData } from "../telegram/verifyInitData.js";
 import { config } from "../config.js";
+import { readWebsiteCustomerUser } from "../auth/customerAuth.js";
 
 export type AdminContext = {
   tgUserId: number;
   username: string | null;
+  displayName: string;
   role: string;
 };
 
@@ -46,30 +48,42 @@ export async function requireAdmin(request: FastifyRequest): Promise<AdminContex
 
   let tgUserId: number;
   let username: string | null;
+  let displayName: string;
 
   if (isDevBypassAllowed && isDevAdminHeaderOn && config.dev.adminTgUserId) {
     tgUserId = config.dev.adminTgUserId;
     username = null;
+    displayName = String(tgUserId);
   } else {
     const initData = (getHeaderString(request, "x-telegram-init-data") ?? "").trim();
-    if (!initData) {
-      throw new HttpError(401, "TG_INIT_DATA_REQUIRED", "Open the mini app inside Telegram");
-    }
+    if (initData) {
+      const verified = verifyTelegramInitData(initData, config.telegram.botToken);
+      const maxAgeSeconds = 24 * 60 * 60;
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      if (nowSeconds - verified.authDate > maxAgeSeconds) {
+        throw new HttpError(401, "TG_INIT_DATA_EXPIRED", "initData auth_date is too old");
+      }
 
-    const verified = verifyTelegramInitData(initData, config.telegram.botToken);
-    const maxAgeSeconds = 24 * 60 * 60;
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    if (nowSeconds - verified.authDate > maxAgeSeconds) {
-      throw new HttpError(401, "TG_INIT_DATA_EXPIRED", "initData auth_date is too old");
-    }
+      tgUserId = verified.user.id;
+      username = verified.user.username;
+      displayName = username ? `@${username}` : String(tgUserId);
+    } else {
+      const websiteUser = await readWebsiteCustomerUser({
+        headers: request.headers as Record<string, unknown>,
+      });
+      if (!websiteUser) {
+        throw new HttpError(401, "AUTH_REQUIRED", "Sign in to your website account");
+      }
 
-    tgUserId = verified.user.id;
-    username = verified.user.username;
+      tgUserId = websiteUser.id;
+      username = websiteUser.username;
+      displayName = websiteUser.phone ?? websiteUser.email ?? "Сайт аккаунт";
+    }
   }
 
   const cachedRole = getCachedAdminRole(tgUserId);
   if (cachedRole) {
-    return { tgUserId, username, role: cachedRole };
+    return { tgUserId, username, displayName, role: cachedRole };
   }
 
   const supabase = createServiceSupabaseClient();
@@ -89,5 +103,5 @@ export async function requireAdmin(request: FastifyRequest): Promise<AdminContex
   }
 
   setCachedAdminRole(tgUserId, data.role);
-  return { tgUserId, username, role: data.role };
+  return { tgUserId, username, displayName, role: data.role };
 }

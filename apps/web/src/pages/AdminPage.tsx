@@ -26,6 +26,7 @@ import {
 type AdminMe = {
   tgUserId: number;
   username: string | null;
+  displayName?: string;
   role: string;
 };
 
@@ -154,7 +155,7 @@ type AdminProductsResponse = {
   items: AdminProduct[];
 };
 
-type OrderStatus = "new" | "processing" | "done";
+type OrderStatus = "new" | "processing" | "done" | "cancelled";
 
 type PromotionRuleType =
   | "buy_2_get_3_cheapest_free"
@@ -259,15 +260,25 @@ type Order = {
   status: OrderStatus;
   city_id: number | null;
   city_slug: string | null;
+  city_name: string | null;
   tg_user_id: number;
   tg_username: string | null;
   delivery_method: string;
   comment: string | null;
   total_price: number;
+  total_before_discount: number | null;
+  promotion_discount_amount: number;
+  discount_amount: number;
+  coupon_id: string | null;
+  coupon_discount_amount: number;
+  payment_method: "cash" | "card" | null;
+  edited_at: string | null;
   seller_id: number | null;
   seller_name: string | null;
   items: OrderItem[];
 };
+
+type EligibleOrderStaff = Pick<AdminStaffMember, "id" | "name">;
 
 type StartAdminOrderEditResponse = {
   orderId: string;
@@ -3349,6 +3360,13 @@ function AdminOrdersView() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [actionOrderId, setActionOrderId] = useState<string | null>(null);
+  const [workflow, setWorkflow] = useState<
+    | { type: "complete"; orderId: string; paymentMethod: "cash" | "card" | null; staff: EligibleOrderStaff[] }
+    | { type: "cancel" | "contact"; orderId: string }
+    | null
+  >(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (nextStatus: OrderStatus): Promise<void> => {
@@ -3370,6 +3388,65 @@ function AdminOrdersView() {
   useEffect(() => {
     void load(status);
   }, [status, load]);
+
+  function beginCompletion(order: Order): void {
+    setError(null);
+    setNotice(null);
+    setWorkflow({ type: "complete", orderId: order.id, paymentMethod: null, staff: [] });
+  }
+
+  async function choosePaymentMethod(order: Order, paymentMethod: "cash" | "card"): Promise<void> {
+    setActionOrderId(order.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const staff = await apiGet<EligibleOrderStaff[]>(`/api/admin/orders/${order.id}/eligible-staff`);
+      setWorkflow({ type: "complete", orderId: order.id, paymentMethod, staff });
+      if (staff.length === 0) setNotice("Нет сотрудников с полным комплектом товаров для этого заказа.");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Не удалось загрузить сотрудников");
+    } finally {
+      setActionOrderId(null);
+    }
+  }
+
+  async function updateOrderStatus(
+    orderId: string,
+    nextStatus: OrderStatus,
+    completion?: { paymentMethod: "cash" | "card"; staffId: number },
+  ): Promise<void> {
+    setActionOrderId(orderId);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiPut(`/api/admin/orders/${orderId}/status`, {
+        status: nextStatus,
+        ...(completion ?? {}),
+      });
+      setWorkflow(null);
+      setNotice(nextStatus === "done" ? "Заказ завершён." : nextStatus === "cancelled" ? "Заказ отменён." : "Статус заказа обновлён.");
+      await load(status);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Не удалось обновить заказ");
+    } finally {
+      setActionOrderId(null);
+    }
+  }
+
+  async function sendConversationRequest(order: Order): Promise<void> {
+    setActionOrderId(order.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiPost(`/api/admin/orders/${order.id}/conversation-request`, {});
+      setWorkflow(null);
+      setNotice("Запрос на связь отправлен клиенту в Telegram.");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Не удалось отправить запрос клиенту");
+    } finally {
+      setActionOrderId(null);
+    }
+  }
 
   async function handleStartEdit(order: Order): Promise<void> {
     if (state.orderEditSession?.source === "admin" && state.orderEditSession.orderId === order.id) {
@@ -3434,13 +3511,17 @@ function AdminOrdersView() {
               disabled={loading}
               onChange={(e) => {
                 const v = e.target.value;
-                setStatus(v === "done" ? "done" : v === "processing" ? "processing" : "new");
+                setStatus(v === "done" ? "done" : v === "cancelled" ? "cancelled" : v === "processing" ? "processing" : "new");
               }}
             >
-              <option value="new">new</option>
-              <option value="processing">processing</option>
-              <option value="done">done</option>
+              <option value="new">Новые</option>
+              <option value="processing">В работе</option>
+              <option value="done">Готово</option>
+              <option value="cancelled">Отменены</option>
             </select>
+            {notice ? (
+              <span className="text-xs text-emerald-300">{notice}</span>
+            ) : null}
             <button
               type="button"
               className="rounded-xl border border-border/70 bg-card/90 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/55"
@@ -3469,12 +3550,21 @@ function AdminOrdersView() {
         <div className="mt-3 grid min-w-0 gap-3">
           {orders.map((o) => (
             <Card key={o.id}>
+              <div className="mb-3 rounded-xl border border-primary/20 bg-primary/[0.04] px-3 py-2 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">#{o.id.slice(-6).toUpperCase()}</span>
+                {" · "}{o.city_name ?? o.city_slug?.toUpperCase() ?? "Город не указан"}
+                {" · "}{o.tg_username ? `@${o.tg_username}` : o.tg_user_id > 0 ? o.tg_user_id : "Аккаунт сайта"}
+                {" · "}{formatDateTime(o.created_at)}
+              </div>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold">
                     {formatDateTime(o.created_at)} •{" "}
                     {o.city_slug ? o.city_slug.toUpperCase() : "—"} •{" "}
-                    <span className="text-muted-foreground">{o.status}</span>
+                    <span className="text-muted-foreground">
+                      {o.status === "new" ? "Новый заказ" : o.status === "processing" ? "В работе" : o.status === "done" ? "Готово" : "Отменён"}
+                      {o.edited_at ? " · Изменено" : ""}
+                    </span>
                   </div>
                   <div className="mt-1 break-words text-xs text-muted-foreground">
                     Юзер:{" "}
@@ -3494,7 +3584,7 @@ function AdminOrdersView() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {o.status !== "done" ? (
+                  {o.status !== "done" && o.status !== "cancelled" ? (
                     <button
                       type="button"
                       className="rounded-xl border border-primary/45 bg-primary/15 px-3 py-2 text-xs font-semibold text-primary hover:bg-primary/25 disabled:cursor-not-allowed disabled:border-slate-600 disabled:bg-slate-700/40 disabled:text-slate-400"
@@ -3508,6 +3598,155 @@ function AdminOrdersView() {
               </div>
 
               <div className="mt-3 border-t border-border/70 pt-3">
+                {o.status !== "done" && o.status !== "cancelled" ? (
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {o.status === "new" ? (
+                      <button
+                        type="button"
+                        className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-400/20 disabled:opacity-60"
+                        disabled={actionOrderId !== null || loading}
+                        onClick={() => void updateOrderStatus(o.id, "processing")}
+                      >
+                        В работу
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="rounded-xl border border-emerald-400/40 bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/20 disabled:opacity-60"
+                      disabled={actionOrderId !== null || loading}
+                      onClick={() => beginCompletion(o)}
+                    >
+                      Готово
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive hover:bg-destructive/20 disabled:opacity-60"
+                      disabled={actionOrderId !== null || loading}
+                      onClick={() => setWorkflow({ type: "cancel", orderId: o.id })}
+                    >
+                      Отменить
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-xl border border-border/70 bg-card/90 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/55 disabled:opacity-60"
+                      disabled={actionOrderId !== null || loading || o.tg_user_id < 0}
+                      title={o.tg_user_id < 0 ? "Для аккаунта сайта нет Telegram-чата" : undefined}
+                      onClick={() => setWorkflow({ type: "contact", orderId: o.id })}
+                    >
+                      Запросить связь
+                    </button>
+                  </div>
+                ) : null}
+
+                {workflow?.orderId === o.id && workflow.type === "complete" ? (
+                  <div className="mb-3 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-3">
+                    {!workflow.paymentMethod ? (
+                      <>
+                        <div className="text-xs font-semibold text-foreground">Выберите способ оплаты</div>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-60"
+                            disabled={actionOrderId === o.id}
+                            onClick={() => void choosePaymentMethod(o, "cash")}
+                          >
+                            Наличные
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-60"
+                            disabled={actionOrderId === o.id}
+                            onClick={() => void choosePaymentMethod(o, "card")}
+                          >
+                            Карта
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-xs font-semibold text-foreground">
+                          Кто совершил продажу · {workflow.paymentMethod === "cash" ? "наличные" : "карта"}
+                        </div>
+                        {workflow.staff.length === 0 ? (
+                          <div className="mt-2 text-xs text-muted-foreground">Подходящие сотрудники не найдены.</div>
+                        ) : (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {workflow.staff.map((member) => (
+                              <button
+                                key={member.id}
+                                type="button"
+                                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                                disabled={actionOrderId !== null}
+                                onClick={() =>
+                                  void updateOrderStatus(o.id, "done", {
+                                    paymentMethod: workflow.paymentMethod!,
+                                    staffId: member.id,
+                                  })
+                                }
+                              >
+                                {member.name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="mt-2 rounded-lg px-2 py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                      onClick={() => setWorkflow(null)}
+                    >
+                      Назад
+                    </button>
+                  </div>
+                ) : null}
+
+                {workflow?.orderId === o.id && workflow.type === "cancel" ? (
+                  <div className="mb-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
+                    <div className="text-sm font-semibold">Подтвердить отмену заказа?</div>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        className="rounded-lg bg-destructive px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                        disabled={actionOrderId !== null}
+                        onClick={() => void updateOrderStatus(o.id, "cancelled")}
+                      >
+                        Подтвердить отмену
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-lg border border-border/70 px-3 py-2 text-xs font-semibold"
+                        onClick={() => setWorkflow(null)}
+                      >
+                        Назад
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {workflow?.orderId === o.id && workflow.type === "contact" ? (
+                  <div className="mb-3 rounded-xl border border-border/70 bg-muted/25 p-3">
+                    <div className="text-sm font-semibold">Отправить клиенту запрос на связь?</div>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-60"
+                        disabled={actionOrderId !== null}
+                        onClick={() => void sendConversationRequest(o)}
+                      >
+                        Подтвердить запрос 💬
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-lg border border-border/70 px-3 py-2 text-xs font-semibold"
+                        onClick={() => setWorkflow(null)}
+                      >
+                        Назад
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="text-xs font-semibold text-muted-foreground/80">Позиции</div>
                 <div className="mt-2 space-y-1 text-sm">
                   {o.items.map((it, idx) => (
@@ -3520,6 +3759,25 @@ function AdminOrdersView() {
                       </div>
                     </div>
                   ))}
+                </div>
+
+                {o.promotion_discount_amount > 0 ? (
+                  <div className="mt-2 text-xs text-emerald-300">Акция: −{formatRub(o.promotion_discount_amount)}</div>
+                ) : null}
+                {o.coupon_discount_amount > 0 ? (
+                  <div className="mt-1 text-xs text-emerald-300">
+                    Промокод{o.coupon_id ? ` ${o.coupon_id}` : ""}: −{formatRub(o.coupon_discount_amount)}
+                  </div>
+                ) : null}
+                {o.discount_amount > 0 ? (
+                  <div className="mt-1 text-xs text-emerald-300">Баллы: −{formatRub(o.discount_amount)}</div>
+                ) : null}
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/50 pt-3 text-sm">
+                  <div><span className="font-semibold">Итого:</span> {formatRub(o.total_price)}</div>
+                  <div><span className="font-semibold">Получение:</span> {formatDeliveryMethodLabel(o.delivery_method)}</div>
+                  {o.payment_method ? (
+                    <div><span className="font-semibold">Оплата:</span> {o.payment_method === "cash" ? "Наличные" : "Карта"}</div>
+                  ) : null}
                 </div>
 
                 {o.comment ? (
@@ -3543,6 +3801,7 @@ export function AdminPage() {
   const [me, setMe] = useState<AdminMe | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
+  const [adminTab, setAdminTab] = useState<"orders" | "manage">("orders");
 
   const isTelegram = Boolean(window.Telegram?.WebApp?.initData);
 
@@ -3590,8 +3849,8 @@ export function AdminPage() {
         <div className="text-lg font-semibold">Admin</div>
         <div className="mt-1 text-sm text-muted-foreground">
           {accessState === "ok"
-            ? `Logged in as ${me?.username ? `@${me.username}` : me?.tgUserId} (role: ${me?.role})`
-            : "Admin access is restricted to allowlist users."}
+            ? `Logged in as ${me?.username ? `@${me.username}` : me?.displayName ?? me?.tgUserId} (role: ${me?.role})`
+            : "Admin access is restricted to allowlisted Telegram and website accounts."}
         </div>
       </div>
 
@@ -3604,9 +3863,9 @@ export function AdminPage() {
           <div className="text-sm font-semibold">No access</div>
           <div className="mt-2 text-sm text-muted-foreground">
             {accessState === "forbidden"
-              ? "Your tg_user_id is not in the admins table."
+              ? "This account is not in the admin allowlist."
               : accessState === "unauthorized"
-                ? "Telegram initData required (open the mini app inside Telegram)."
+                ? "Sign in to your website account or open the mini app inside Telegram."
                 : "Failed to check access."}
           </div>
 
@@ -3621,14 +3880,35 @@ export function AdminPage() {
 
       {accessState === "ok" ? (
         <>
-          <AdminImportProductsCsv />
-          <AdminStaffInventoryManager />
-          <AdminUploadImages />
-          <AdminPromotionsManager />
-          <AdminBusinessReportsManager />
-          <AdminPromoCodesManager />
-          <AdminProductsManager />
-          <AdminOrdersView />
+          <div className="grid grid-cols-2 gap-2 rounded-2xl border border-border/70 bg-card/70 p-1.5">
+            <button
+              type="button"
+              className={`rounded-xl px-3 py-3 text-sm font-bold transition-colors ${adminTab === "orders" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"}`}
+              onClick={() => setAdminTab("orders")}
+            >
+              Заказы
+            </button>
+            <button
+              type="button"
+              className={`rounded-xl px-3 py-3 text-sm font-bold transition-colors ${adminTab === "manage" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"}`}
+              onClick={() => setAdminTab("manage")}
+            >
+              Управление
+            </button>
+          </div>
+          {adminTab === "orders" ? (
+            <AdminOrdersView />
+          ) : (
+            <div className="space-y-4">
+              <AdminImportProductsCsv />
+              <AdminStaffInventoryManager />
+              <AdminUploadImages />
+              <AdminPromotionsManager />
+              <AdminBusinessReportsManager />
+              <AdminPromoCodesManager />
+              <AdminProductsManager />
+            </div>
+          )}
         </>
       ) : null}
     </div>

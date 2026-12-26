@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { BadgePercent, Heart, Home, ShoppingBag, UserRound } from "lucide-react";
+import { BadgePercent, Heart, Home, ShieldCheck, ShoppingBag, UserRound } from "lucide-react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { apiDelete } from "../api/client";
+import { apiDelete, apiGet } from "../api/client";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import {
@@ -9,6 +9,7 @@ import {
   useAppState,
 } from "../state/AppStateProvider";
 import { useTelegram } from "../telegram/TelegramProvider";
+import { useCustomerAuth } from "../auth/CustomerAuthProvider";
 
 type TabLinkProps = {
   to: string;
@@ -49,9 +50,11 @@ function TabLink({ to, label, badge, end, icon, photoUrl }: TabLinkProps) {
 export function Layout() {
   const location = useLocation();
   const { webApp } = useTelegram();
+  const { status: customerAuthStatus } = useCustomerAuth();
   const { state, dispatch, cartCount, favoritesCount } = useAppState();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [exitingEditMode, setExitingEditMode] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const photoUrl =
     typeof webApp.initDataUnsafe?.user?.photo_url === "string"
@@ -81,6 +84,26 @@ export function Layout() {
   const editModeExpired = orderEditSession && !isAdminOrderEditSession
     ? remainingMs <= 0
     : false;
+
+  useEffect(() => {
+    const hasTelegramSession = Boolean(webApp.initData);
+    if (!hasTelegramSession && customerAuthStatus !== "authenticated") {
+      setIsAdmin(false);
+      return;
+    }
+
+    let active = true;
+    void apiGet("/api/admin/me")
+      .then(() => {
+        if (active) setIsAdmin(true);
+      })
+      .catch(() => {
+        if (active) setIsAdmin(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [customerAuthStatus, webApp.initData]);
 
   async function handleExitEditMode(): Promise<void> {
     const session = orderEditSession;
@@ -156,7 +179,7 @@ export function Layout() {
 
         <nav className="fixed inset-x-0 bottom-0 z-40 px-2 pb-1 [padding-bottom:calc(env(safe-area-inset-bottom,0px)+0.35rem)] xl:inset-y-0 xl:left-0 xl:right-auto xl:flex xl:w-28 xl:items-center xl:px-3 xl:py-5 2xl:w-32 2xl:px-4">
           <div className="mx-auto w-full max-w-md rounded-[1.7rem] border border-white/[0.08] bg-card/82 px-2 py-1.5 shadow-[0_-16px_42px_-24px_rgba(3,10,24,0.9)] backdrop-blur-2xl xl:mx-0 xl:max-w-none xl:rounded-[1.75rem] xl:px-2 xl:py-2 xl:shadow-[0_18px_44px_-26px_rgba(3,10,24,0.78)]">
-            <div className="grid grid-cols-5 gap-1 xl:grid-cols-1 xl:gap-2">
+            <div className={cn("grid gap-1 xl:grid-cols-1 xl:gap-2", isAdmin ? "grid-cols-6" : "grid-cols-5")}>
               <TabLink
                 to="/"
                 end
@@ -230,6 +253,19 @@ export function Layout() {
                   )
                 }
               />
+              {isAdmin ? (
+                <TabLink
+                  to="/admin"
+                  label="Админка"
+                  photoUrl={photoUrl}
+                  icon={(isActive) => (
+                    <ShieldCheck
+                      className={cn("h-5 w-5", isActive ? "text-primary" : "text-muted-foreground")}
+                      strokeWidth={2.2}
+                    />
+                  )}
+                />
+              ) : null}
             </div>
           </div>
         </nav>

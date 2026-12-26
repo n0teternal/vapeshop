@@ -300,7 +300,7 @@ export function ProfilePage() {
             <div>
               <div className="text-base font-semibold">{displayName}</div>
               <div className="text-xs text-muted-foreground">
-                {typeof tgUser?.id === "number"
+                {typeof tgUser?.id === "number" && !isWebsiteSignedIn
                   ? `ID: ${tgUser.id}`
                   : isWebsiteSignedIn
                     ? "Аккаунт сайта"
