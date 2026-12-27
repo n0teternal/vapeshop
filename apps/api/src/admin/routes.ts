@@ -20,8 +20,6 @@ import {
   syncFinalOrderTelegramState,
 } from "../order/telegramFinalStatus.js";
 import { cancelOrderAndRestoreInventory } from "../order/cancelOrder.js";
-import { buildCustomerConversationRequestMessage } from "../order/conversationRequest.js";
-import { sendMessage } from "../telegram/api.js";
 import { parseOrderComment } from "../order/orderComment.js";
 import {
   formatDeliveryMethodLabel,
@@ -4610,60 +4608,6 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
           orderId: order.id,
         });
         return reply.code(200).send(ok(staff.map((member) => ({ id: member.id, name: member.name }))));
-      } catch (e) {
-        const { statusCode, body } = errorToResponse(e);
-        return reply.code(statusCode).send(body);
-      }
-    },
-  );
-
-  app.post<{ Params: { id: string }; Reply: ApiSuccess<unknown> | ApiFailure }>(
-    "/api/admin/orders/:id/conversation-request",
-    async (request, reply) => {
-      try {
-        await requireAdmin(request);
-        const parsed = z.object({ id: z.string().uuid() }).safeParse(request.params);
-        if (!parsed.success) throw new HttpError(400, "BAD_REQUEST", "Invalid order ID");
-
-        const supabase = createServiceSupabaseClient();
-        const { data: order, error } = await supabase
-          .from("orders")
-          .select("id,tg_user_id,city_id")
-          .eq("id", parsed.data.id)
-          .maybeSingle();
-        if (error) throw new HttpError(500, "DB", `Failed to load order: ${error.message}`);
-        if (!order) throw new HttpError(404, "NOT_FOUND", "Order not found");
-        if (order.tg_user_id < 0) {
-          throw new HttpError(
-            409,
-            "CUSTOMER_TELEGRAM_UNAVAILABLE",
-            "Customer account does not have a Telegram chat",
-          );
-        }
-        if (order.city_id === null) throw new HttpError(409, "ORDER_CITY_MISSING", "Order city is missing");
-
-        const { data: city, error: cityError } = await supabase
-          .from("cities")
-          .select("slug")
-          .eq("id", order.city_id)
-          .maybeSingle();
-        if (cityError) throw new HttpError(500, "DB", `Failed to load city: ${cityError.message}`);
-        const citySlug = city?.slug;
-        if (citySlug !== "vvo" && citySlug !== "blg") {
-          throw new HttpError(409, "ORDER_CITY_MISSING", "Order city is not supported");
-        }
-
-        const message = buildCustomerConversationRequestMessage({
-          citySlug,
-          orderId: order.id,
-        });
-        await sendMessage({
-          botToken: config.telegram.botToken,
-          chatId: String(order.tg_user_id),
-          text: message.text,
-          replyMarkup: message.reply_markup,
-        });
-        return reply.code(200).send(ok({ sent: true }));
       } catch (e) {
         const { statusCode, body } = errorToResponse(e);
         return reply.code(statusCode).send(body);

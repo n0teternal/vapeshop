@@ -3363,7 +3363,7 @@ function AdminOrdersView() {
   const [actionOrderId, setActionOrderId] = useState<string | null>(null);
   const [workflow, setWorkflow] = useState<
     | { type: "complete"; orderId: string; paymentMethod: "cash" | "card" | null; staff: EligibleOrderStaff[] }
-    | { type: "cancel" | "contact"; orderId: string }
+    | { type: "cancel"; orderId: string }
     | null
   >(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -3424,25 +3424,22 @@ function AdminOrdersView() {
         ...(completion ?? {}),
       });
       setWorkflow(null);
-      setNotice(nextStatus === "done" ? "Заказ завершён." : nextStatus === "cancelled" ? "Заказ отменён." : "Статус заказа обновлён.");
-      await load(status);
+      setNotice(
+        nextStatus === "done"
+          ? "Заказ завершён."
+          : nextStatus === "cancelled"
+            ? "Заказ отменён."
+            : nextStatus === "new"
+              ? "Заказ возвращён в новые."
+              : "Статус заказа обновлён.",
+      );
+      if (nextStatus === "new" && status !== "new") {
+        setStatus("new");
+      } else {
+        await load(status);
+      }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Не удалось обновить заказ");
-    } finally {
-      setActionOrderId(null);
-    }
-  }
-
-  async function sendConversationRequest(order: Order): Promise<void> {
-    setActionOrderId(order.id);
-    setError(null);
-    setNotice(null);
-    try {
-      await apiPost(`/api/admin/orders/${order.id}/conversation-request`, {});
-      setWorkflow(null);
-      setNotice("Запрос на связь отправлен клиенту в Telegram.");
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось отправить запрос клиенту");
     } finally {
       setActionOrderId(null);
     }
@@ -3600,14 +3597,14 @@ function AdminOrdersView() {
               <div className="mt-3 border-t border-border/70 pt-3">
                 {o.status !== "done" && o.status !== "cancelled" ? (
                   <div className="mb-3 flex flex-wrap gap-2">
-                    {o.status === "new" ? (
+                    {o.status === "processing" ? (
                       <button
                         type="button"
                         className="rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-400/20 disabled:opacity-60"
                         disabled={actionOrderId !== null || loading}
-                        onClick={() => void updateOrderStatus(o.id, "processing")}
+                        onClick={() => void updateOrderStatus(o.id, "new")}
                       >
-                        В работу
+                        Вернуть в новые
                       </button>
                     ) : null}
                     <button
@@ -3625,15 +3622,6 @@ function AdminOrdersView() {
                       onClick={() => setWorkflow({ type: "cancel", orderId: o.id })}
                     >
                       Отменить
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded-xl border border-border/70 bg-card/90 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/55 disabled:opacity-60"
-                      disabled={actionOrderId !== null || loading || o.tg_user_id < 0}
-                      title={o.tg_user_id < 0 ? "Для аккаунта сайта нет Telegram-чата" : undefined}
-                      onClick={() => setWorkflow({ type: "contact", orderId: o.id })}
-                    >
-                      Запросить связь
                     </button>
                   </div>
                 ) : null}
@@ -3712,29 +3700,6 @@ function AdminOrdersView() {
                         onClick={() => void updateOrderStatus(o.id, "cancelled")}
                       >
                         Подтвердить отмену
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-lg border border-border/70 px-3 py-2 text-xs font-semibold"
-                        onClick={() => setWorkflow(null)}
-                      >
-                        Назад
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-
-                {workflow?.orderId === o.id && workflow.type === "contact" ? (
-                  <div className="mb-3 rounded-xl border border-border/70 bg-muted/25 p-3">
-                    <div className="text-sm font-semibold">Отправить клиенту запрос на связь?</div>
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="button"
-                        className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-60"
-                        disabled={actionOrderId !== null}
-                        onClick={() => void sendConversationRequest(o)}
-                      >
-                        Подтвердить запрос 💬
                       </button>
                       <button
                         type="button"
