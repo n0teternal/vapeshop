@@ -50,7 +50,6 @@ import {
 } from "./order/telegramFinalStatus.js";
 import { HttpError, isHttpError } from "./httpError.js";
 import { getLoyaltySummary, runLoyaltyRetentionSweep } from "./loyalty/service.js";
-import { runReactivationSweep } from "./reactivation/service.js";
 import { registerAdminRoutes } from "./admin/routes.js";
 import { requireAdmin } from "./admin/requireAdmin.js";
 import {
@@ -900,7 +899,13 @@ app.post<{
 
 app.post<{
   Reply: ApiSuccess<Awaited<ReturnType<typeof runLoyaltyRetentionSweep>> & {
-    reactivation: Awaited<ReturnType<typeof runReactivationSweep>>;
+    reactivation: {
+      eligible: number;
+      created: number;
+      sent: number;
+      cancelled: number;
+      failed: number;
+    };
   }> | ErrorResponse;
 }>("/api/internal/loyalty/retention", async (request, reply) => {
   try {
@@ -914,10 +919,8 @@ app.post<{
       throw new HttpError(401, "UNAUTHORIZED", "Invalid loyalty cron secret");
     }
 
-    const [loyalty, reactivation] = await Promise.all([
-      runLoyaltyRetentionSweep(),
-      runReactivationSweep(),
-    ]);
+    const loyalty = await runLoyaltyRetentionSweep();
+    const reactivation = { eligible: 0, created: 0, sent: 0, cancelled: 0, failed: 0 };
     return reply.code(200).send(ok({ ...loyalty, reactivation }));
   } catch (e: unknown) {
     const statusCode = isHttpError(e) ? e.statusCode : 500;
