@@ -1184,7 +1184,7 @@ export function CartPage() {
     }
 
     const query = new URLSearchParams({ citySlug: state.city }).toString();
-    apiGet<ActivePromotionsResponse>(`/api/promotions/active?${query}`, { withTelegramAuth: false })
+    apiGet<ActivePromotionsResponse>(`/api/promotions/active?${query}`)
       .then((data) => {
         if (cancelled) return;
         setActivePromotionRules(data.items);

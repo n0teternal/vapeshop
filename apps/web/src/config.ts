@@ -23,7 +23,11 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 function resolveApiBaseUrl(): string {
-  const configuredBase = readEnvString("VITE_API_BASE_URL") || DEFAULT_API_BASE_URL;
+  const configured = readEnvString("VITE_API_BASE_URL");
+  if (!configured && import.meta.env.PROD) {
+    throw new Error("VITE_API_BASE_URL must be set for production builds");
+  }
+  const configuredBase = configured || DEFAULT_API_BASE_URL;
 
   if (typeof window === "undefined") return configuredBase;
 
@@ -44,6 +48,20 @@ function resolveApiBaseUrl(): string {
 
 export const API_BASE_URL: string =
   resolveApiBaseUrl();
+
+function readHttpsUrl(key: string): string {
+  const raw = readEnvString(key);
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+export const TELEGRAM_BOT_URL = readHttpsUrl("VITE_TELEGRAM_BOT_URL");
 
 export const YANDEX_MAPS_API_KEY = readEnvString("VITE_YANDEX_MAPS_API_KEY");
 export const YANDEX_MAPS_SUGGEST_API_KEY = readEnvString(

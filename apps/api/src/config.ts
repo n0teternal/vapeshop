@@ -9,6 +9,7 @@ export type AppConfig = {
   isDev: boolean;
   host: string;
   port: number;
+  webappUrl: string | null;
   corsOrigins: string[] | null; // null => allow all (dev)
   supabase: {
     url: string;
@@ -116,6 +117,82 @@ function parseCsvEnv(key: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+function parseWebappUrl(isDev: boolean): string | null {
+  const raw = readEnv("WEBAPP_URL");
+  if (!raw) return null;
+
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("Invalid env WEBAPP_URL: expected an absolute http(s) URL");
+  }
+
+  if (
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    (!isDev && url.protocol !== "https:") ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    url.search.length > 0 ||
+    url.hash.length > 0
+  ) {
+    throw new Error("Invalid env WEBAPP_URL: expected an http(s) URL without credentials, query, or fragment");
+  }
+
+  return url.toString().replace(/\/$/, "");
+}
+
+function normalizeOrigin(value: string, envName: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Invalid env ${envName}: each value must be an absolute origin`);
+  }
+
+  if (
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    (url.pathname !== "/" && url.pathname.length > 0) ||
+    url.search.length > 0 ||
+    url.hash.length > 0
+  ) {
+    throw new Error(`Invalid env ${envName}: each value must be an origin such as https://app.example`);
+  }
+
+  return url.origin;
+}
+
+function parseAllowedOrigins(isDev: boolean, webappUrl: string | null): string[] | null {
+  if (isDev) return null;
+
+  // CORS_ORIGINS is still read as a migration alias so existing deployments
+  // can roll out the new environment variable without interrupting the bot.
+  const configured = parseCsvEnv("ALLOWED_ORIGINS");
+  const legacy = configured.length === 0 ? parseCsvEnv("CORS_ORIGINS") : [];
+  if (configured.length > 0 && !webappUrl) {
+    throw new Error("WEBAPP_URL is required when ALLOWED_ORIGINS is configured");
+  }
+  const values = configured.length > 0 ? configured : legacy;
+  const webappOrigin = webappUrl ? new URL(webappUrl).origin : null;
+  const originEnvName = configured.length > 0 ? "ALLOWED_ORIGINS" : "CORS_ORIGINS";
+  const origins = values.length > 0
+    ? Array.from(new Set(values.map((value) => normalizeOrigin(value, originEnvName))))
+    : webappOrigin
+      ? [webappOrigin]
+      : [];
+
+  if (origins.length === 0) {
+    throw new Error("Missing required env: ALLOWED_ORIGINS (or WEBAPP_URL) for production CORS");
+  }
+  if (webappOrigin && (origins.length !== 1 || origins[0] !== webappOrigin)) {
+    throw new Error("ALLOWED_ORIGINS must contain only the origin from WEBAPP_URL");
+  }
+
+  return origins;
+}
+
 function parseOptionalAdminUserId(): number | null {
   const raw = readEnv("DEV_ADMIN_TG_USER_ID");
   if (!raw) return null;
@@ -219,24 +296,24 @@ function parseNodeEnv(): NodeEnv {
 export const config: AppConfig = (() => {
   const nodeEnv = parseNodeEnv();
   const isDev = nodeEnv === "development";
-
-  const corsOrigins = isDev ? null : parseCsvEnv("CORS_ORIGINS");
-  if (!isDev && (corsOrigins === null || corsOrigins.length === 0)) {
-    throw new Error("Missing required env: CORS_ORIGINS (comma-separated origins) for production");
-  }
+  const webappUrl = parseWebappUrl(isDev);
+  const corsOrigins = parseAllowedOrigins(isDev, webappUrl);
+  const botToken = readEnv("BOT_TOKEN") ?? readEnv("TELEGRAM_BOT_TOKEN");
+  if (!botToken) throw new Error("Missing required env: BOT_TOKEN");
 
   return {
     nodeEnv,
     isDev,
     host: parseHost(),
     port: parsePort(),
+    webappUrl,
     corsOrigins,
     supabase: {
       url: requireEnv("SUPABASE_URL"),
       serviceRoleKey: requireEnv("SUPABASE_SERVICE_ROLE_KEY"),
     },
     telegram: {
-      botToken: requireEnv("TELEGRAM_BOT_TOKEN"),
+      botToken,
       botUsername: readEnv("TELEGRAM_BOT_USERNAME"),
       miniAppShortName: readEnv("TELEGRAM_MINI_APP_SHORT_NAME"),
       webhookSecret: requireEnv("TELEGRAM_WEBHOOK_SECRET"),
@@ -278,9 +355,9 @@ export const config: AppConfig = (() => {
       vvoEnabled: parseBooleanEnv("VVO_ENABLED", false),
     },
     security: {
-      // Hosted production deployments normally sit behind Railway/Render/etc.
-      // and need the real client IP for rate limiting. A direct deployment can
-      // opt out explicitly with TRUST_PROXY=false.
+      // Fastify uses X-Forwarded-For for request.ip and X-Forwarded-Proto for
+      // request.protocol only when a trusted hosting/Cloudflare proxy is on.
+      // Direct deployments should set TRUST_PROXY=false.
       trustProxy: parseBooleanEnv("TRUST_PROXY", !isDev),
     },
     productImagesBaseUrl: readEnv("PRODUCT_IMAGES_BASE_URL"),

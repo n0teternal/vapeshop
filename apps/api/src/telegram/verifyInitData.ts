@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import crypto, { timingSafeEqual } from "node:crypto";
 import { HttpError } from "../httpError.js";
 
 type InitDataParams = Readonly<Record<string, string>>;
@@ -71,7 +71,7 @@ function buildDataCheckString(params: InitDataParams): {
 
   const pairs = Object.entries(params)
     .filter(([key]) => key !== "hash")
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, value]) => `${key}=${value}`);
 
   return { hash, dataCheckString: pairs.join("\n") };
@@ -92,10 +92,15 @@ export function verifyTelegramInitData(
   const params = parseQueryString(initData);
   const { hash, dataCheckString } = buildDataCheckString(params);
 
-  const secretKey = hmacSha256Buffer("WebAppData", botToken);
-  const calculatedHash = hmacSha256Hex(secretKey, dataCheckString);
+  if (!/^[a-f\d]{64}$/i.test(hash)) {
+    throw new HttpError(401, "TG_INIT_DATA_INVALID", "Invalid initData hash format");
+  }
 
-  if (calculatedHash.toLowerCase() !== hash.toLowerCase()) {
+  const secretKey = hmacSha256Buffer("WebAppData", botToken);
+  const calculatedHash = Buffer.from(hmacSha256Hex(secretKey, dataCheckString), "hex");
+  const suppliedHash = Buffer.from(hash, "hex");
+
+  if (!timingSafeEqual(calculatedHash, suppliedHash)) {
     throw new HttpError(401, "TG_INIT_DATA_INVALID", "Invalid initData hash");
   }
 
@@ -103,6 +108,14 @@ export function verifyTelegramInitData(
   const authDate = Number(authDateRaw);
   if (!Number.isFinite(authDate) || !Number.isInteger(authDate)) {
     throw new HttpError(401, "TG_INIT_DATA_INVALID", "Invalid auth_date");
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (authDate > nowSeconds + 60) {
+    throw new HttpError(401, "TG_INIT_DATA_INVALID", "initData auth_date is in the future");
+  }
+  if (nowSeconds - authDate > 24 * 60 * 60) {
+    throw new HttpError(401, "TG_INIT_DATA_EXPIRED", "initData auth_date is too old");
   }
 
   const userJson = params.user;

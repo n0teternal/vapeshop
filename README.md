@@ -13,7 +13,7 @@
 - 18+ гейт + выбор доступного города (persist в `localStorage`)
 - корзина (persist в `localStorage`)
 - `/admin` показывает Telegram WebApp debug (`initData`, `initDataUnsafe`, `platform`, `version`, `colorScheme`)
-- каталог: **моки**, либо **чтение из Supabase** (если заданы env)
+- каталог: **моки** в dev без Supabase либо **backend API** после входа и подтверждения 18+
 - оформление заказа: `apps/api` (Fastify) + запись в Supabase + уведомление в Telegram
 
 ## Требования
@@ -68,14 +68,17 @@ copy .env.example .env.local
 ```
 
 2) Заполните:
-- `VITE_SUPABASE_URL` — Project URL (для фронта чтение каталога)
-- `VITE_SUPABASE_ANON_KEY` — anon public key (для фронта чтение каталога)
-- `VITE_API_BASE_URL` — base URL API (по умолчанию `http://localhost:8787`)
+- `VITE_SUPABASE_URL` — Project URL для входа в аккаунт сайта
+- `VITE_SUPABASE_ANON_KEY` — anon public key для входа в аккаунт сайта
+- `VITE_API_BASE_URL` — адрес API; production значение обязательно задаётся в окружении сборки web (Vercel больше не содержит адрес API в `vercel.json`)
+- `VITE_TELEGRAM_BOT_URL` — необязательная ссылка на бота для страницы входа в браузере
 
 Для API (backend):
 - `SUPABASE_URL` — Project URL (для сервера)
 - `SUPABASE_SERVICE_ROLE_KEY` — service role key (только на сервере!)
-- `TELEGRAM_BOT_TOKEN` — токен бота
+- `BOT_TOKEN` — токен бота (`TELEGRAM_BOT_TOKEN` пока принимается как переходный alias)
+- `WEBAPP_URL` — публичный URL Mini App из настроек Telegram
+- `ALLOWED_ORIGINS` — единственный разрешённый production origin; он должен совпадать с origin из `WEBAPP_URL`
 - `TELEGRAM_BOT_USERNAME` — username бота без `@` (для генерации реферальной ссылки)
 - `TELEGRAM_MINI_APP_SHORT_NAME` — short name Mini App из BotFather `/myapps` (чтобы ссылка открывала mini app сразу: `https://t.me/<bot>/<app>?startapp=...`)
 - `TELEGRAM_WEBHOOK_SECRET` — secret token для Telegram webhook (заголовок `x-telegram-bot-api-secret-token`)
@@ -88,9 +91,9 @@ copy .env.example .env.local
 - `LOYALTY_TIMEZONE` — часовой пояс ежедневной проверки сгорания (default `Asia/Vladivostok`)
 - `LOYALTY_CRON_SECRET` — секрет для защищённого запуска ежедневной проверки сгорания
 - `PRODUCT_IMAGES_BASE_URL` — базовый публичный URL для картинок товаров (рекомендуется Supabase Storage URL)
-- `CORS_ORIGINS` — **только для production**, список origin через запятую
+- `TRUST_PROXY` — `true` за Railway/Cloudflare reverse proxy, `false` при прямом доступе к API
 
-Если env не заданы — каталог продолжит работать на моках и покажет предупреждение.
+Если Supabase не настроен в dev, каталог продолжит работать на моках и покажет предупреждение.
 
 ## Supabase: как создать проект и применить SQL
 
@@ -102,6 +105,9 @@ copy .env.example .env.local
    - выполните `supabase/schema.sql`
    - затем выполните `supabase/seed.sql`
 
+Для уже созданной базы также выполните `supabase/alter_catalog_access_hardening.sql`.
+Он закрывает прямое чтение каталога через Supabase REST API для ролей `anon` и `authenticated`; приложение получает каталог через backend после проверки сессии.
+
 Если после применения SQL в приложении видите ошибку вида **PGRST205 / schema cache** (“Could not find the table 'public.cities' in the schema cache”):
 1) Убедитесь, что вы заполнили `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` именно от **того же** Supabase проекта, куда применяли SQL.
 2) В Supabase Dashboard → **SQL Editor** выполните:
@@ -112,8 +118,7 @@ notify pgrst, 'reload schema';
 
 Также проверьте Dashboard → **Settings → API → Exposed schemas**: должен быть включён `public`.
 
-Важно: RLS включён на всех таблицах. Для anon разрешён только read-only доступ к `cities`, `products` (только `is_active=true`) и `inventory`.
-Таблицы `orders`, `order_items`, `admins` закрыты для anon (заказы будут создаваться будущим backend’ом через `service_role`).
+Важно: RLS включён на всех таблицах. Каталог, остатки, заказы и пользовательские данные недоступны через Supabase REST API для ролей `anon` и `authenticated`; backend читает каталог с service-role ключом только после проверки входа.
 
 ## Supabase: ALTER для Telegram уведомлений
 
@@ -154,11 +159,11 @@ Dashboard → **SQL Editor** → выполните:
 
 ## Вход на сайте по номеру телефона и паролю
 
-Telegram-вход продолжает работать как раньше. На обычном сайте посетитель может
-открыть «Профиль», создать аккаунт с российским номером телефона и паролем и получить личный профиль
-лояльности: баллы, кэшбек и история заказов становятся доступны вне Telegram.
-Сессия сохраняется только в этом браузере; кнопка «Выйти» удаляет её и очищает
-черновик заказа.
+Telegram-вход продолжает работать как раньше. В обычном браузере приложение
+сначала показывает страницу входа. После входа по номеру телефона и паролю
+каталог и личные данные доступны через проверенную сервером Supabase-сессию.
+Без входа браузер не загружает каталог или пользовательские данные. Сессия
+сохраняется только в этом браузере; кнопка «Выйти» удаляет её и очищает черновик заказа.
 
 Новые аккаунты не требуют SMS или email-подтверждения. Email остаётся входом
 только для людей, которые уже зарегистрировались через email раньше: его можно
@@ -167,11 +172,13 @@ Telegram-вход продолжает работать как раньше. Н�
 Перед публикацией сайта в Supabase Dashboard → **Authentication → Sign In /
 Providers → Email** включите Email provider и отключите **Confirm email**. Тогда
 письма и SMTP-сервис не нужны: для номерных аккаунтов API создаёт подтверждённый
-технический адрес внутри Supabase, который клиенту не показывается. Новых переменных окружения не требуется: фронт уже использует `VITE_SUPABASE_URL` и
-`VITE_SUPABASE_ANON_KEY`, а API проверяет access token своим service-role ключом.
+технический адрес внутри Supabase, который клиенту не показывается. Фронт
+использует `VITE_SUPABASE_URL` и `VITE_SUPABASE_ANON_KEY`, а API проверяет
+access token своим service-role ключом.
 
-В production обязательно добавьте домен сайта в `CORS_ORIGINS`: браузер передаёт
-`Authorization: Bearer …` в API. Не добавляйте service-role ключ во фронтенд.
+В production задайте `WEBAPP_URL` и добавьте его origin в `ALLOWED_ORIGINS`.
+Браузер передаёт `Authorization: Bearer …` в API. Не добавляйте service-role
+ключ во фронтенд.
 
 ## Базовая защита API
 
@@ -186,10 +193,11 @@ Telegram webhook принимает update только с точным
 webhook с `TELEGRAM_WEBHOOK_SECRET`; если бот не отвечает после смены секрета,
 перезапустите API или выполните настройку webhook ещё раз.
 
-Для Railway/Render оставьте `TRUST_PROXY=true`, чтобы лимиты видели IP
-посетителя. Для сервера, доступного напрямую из интернета, задайте
-`TRUST_PROXY=false`. Это защита приложения, а не замена защиты от большого DDoS:
-перед production-доменом всё равно стоит включить Cloudflare (бесплатный тариф).
+Для Railway/Render/Cloudflare оставьте `TRUST_PROXY=true`: Fastify будет брать IP
+посетителя из `X-Forwarded-For`, а исходный протокол из `X-Forwarded-Proto`.
+Для сервера, доступного напрямую из интернета, задайте `TRUST_PROXY=false`, чтобы
+клиент не мог подменить эти заголовки. Это защита приложения, а не замена защиты
+от большого DDoS: перед production-доменом всё равно стоит включить Cloudflare.
 
 ## Рекомендации в каталоге
 
@@ -244,11 +252,10 @@ webhook с `TELEGRAM_WEBHOOK_SECRET`; если бот не отвечает по
 
 ## Админка (backend only)
 
-Все админ-операции выполняются **только через backend** (`apps/api`) с проверкой Telegram `initData` и allowlist в таблице `admins`.
+Все админ-операции выполняются **только через backend** (`apps/api`) с проверкой Telegram `initData` или подтверждённой сессии аккаунта сайта и allowlist в таблице `admins`.
 
-Примечание про CORS: в dev на API включён `origin: true`. Для production стоит ограничить origin доменом mini app.
-
-В production нужно задать `CORS_ORIGINS` (comma-separated). В dev ограничение не применяется.
+В dev CORS открыт для локальной разработки. В production `ALLOWED_ORIGINS` должен
+содержать ровно origin из `WEBAPP_URL`.
 
 ### Как добавить админа
 
@@ -268,7 +275,7 @@ Supabase Dashboard → Table editor → `admins` → Insert row:
 
 ## Роуты
 
-- `/` — каталог (18+ → город → список товаров)
+- `/` — после входа каталог (18+ → город → список товаров); гостям — страница входа и запуска Telegram-бота
 - `/cart` — корзина
 - `/admin` — debug Telegram WebApp
 
@@ -299,7 +306,7 @@ Telegram Mini App требует публичный **HTTPS** URL.
 2) Установите webhook (пример через curl):
 
 ```bash
-curl -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
+curl -X POST "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
   -d "url=$PUBLIC_WEBHOOK_URL" \
   -d "secret_token=$TELEGRAM_WEBHOOK_SECRET"
 ```

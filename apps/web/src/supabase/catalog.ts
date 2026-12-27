@@ -65,7 +65,6 @@ export async function fetchCatalog(
   try {
     const data = await apiGet<CatalogApiResponse>(
       `/api/catalog?${query.toString()}`,
-      { withTelegramAuth: includePromos },
     );
     return {
       items: data.items,

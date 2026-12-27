@@ -209,31 +209,6 @@ async function requireCustomerUser(params: {
   throw new HttpError(401, "AUTH_REQUIRED", "Войдите через Telegram или аккаунт сайта.");
 }
 
-async function readOptionalCustomerUser(params: {
-  headers: Record<string, unknown>;
-  initDataFallback?: string | undefined;
-}): Promise<CustomerUser | null> {
-  const devHeaderOn = getHeaderString(params.headers["x-dev-admin"]) === "1";
-  if (config.isDev && devHeaderOn && config.dev.adminTgUserId) {
-    return { id: config.dev.adminTgUserId, username: null, phone: null, email: null, source: "dev" };
-  }
-  if (config.isDev && devHeaderOn) {
-    return { id: DEV_FALLBACK_TG_USER_ID, username: "dev_mode", phone: null, email: null, source: "dev" };
-  }
-
-  const initData = (
-    getHeaderString(params.headers["x-telegram-init-data"]) ??
-    params.initDataFallback ??
-    ""
-  ).trim();
-  if (initData) {
-    const telegramUser = requireVerifiedTelegramRequest(params).user;
-    return { ...telegramUser, phone: null, email: null, source: "telegram" };
-  }
-
-  return readWebsiteCustomerUser({ headers: params.headers });
-}
-
 async function requireReferralCustomerContext(params: {
   headers: Record<string, unknown>;
   initDataFallback?: string | undefined;
@@ -1044,6 +1019,10 @@ app.get<{
     | ErrorResponse;
 }>("/api/catalog", async (request, reply) => {
   try {
+    await requireCustomerUser({
+      headers: request.headers as Record<string, unknown>,
+    });
+
     const citySlug = request.query.citySlug;
     if (citySlug !== "vvo" && citySlug !== "blg") {
       throw new HttpError(400, "BAD_REQUEST", "citySlug must be 'vvo' | 'blg'");
@@ -1054,7 +1033,7 @@ app.get<{
     const catalog = await fetchCatalogByCity({ citySlug, includePromos });
 
     return reply
-      .header("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300")
+      .header("Cache-Control", "private, no-store")
       .code(200)
       .send(ok({ citySlug, items: catalog.items, promoItems: catalog.promoItems }));
   } catch (e: unknown) {
@@ -1076,23 +1055,24 @@ app.get<{
   Reply: ApiSuccess<Awaited<ReturnType<typeof getProductRecommendations>>> | ErrorResponse;
 }>("/api/recommendations", async (request, reply) => {
   try {
+    const customer = await requireCustomerUser({
+      headers: request.headers as Record<string, unknown>,
+    });
+
     const citySlug = request.query.citySlug;
     if (citySlug !== "vvo" && citySlug !== "blg") {
       throw new HttpError(400, "BAD_REQUEST", "citySlug must be 'vvo' | 'blg'");
     }
 
-    const customer = await readOptionalCustomerUser({
-      headers: request.headers as Record<string, unknown>,
-    });
     const recommendations = await getProductRecommendations({
       citySlug,
-      customerId: customer?.id ?? null,
+      customerId: customer.id,
     });
 
     // Recommendations can depend on an Authorization header, so shared caches
     // must never reuse one customer's shelf for another customer.
     return reply
-      .header("Cache-Control", "private, max-age=180")
+      .header("Cache-Control", "private, no-store")
       .code(200)
       .send(ok(recommendations));
   } catch (e: unknown) {
@@ -1118,6 +1098,10 @@ app.get<{
     | ErrorResponse;
 }>("/api/promotions/active", async (request, reply) => {
   try {
+    await requireCustomerUser({
+      headers: request.headers as Record<string, unknown>,
+    });
+
     const citySlug = request.query.citySlug;
     if (citySlug !== "vvo" && citySlug !== "blg") {
       throw new HttpError(400, "BAD_REQUEST", "citySlug must be 'vvo' | 'blg'");
@@ -1141,7 +1125,7 @@ app.get<{
     const items = await loadActivePromotionRules({ supabase, cityId: city.id });
 
     return reply
-      .header("Cache-Control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300")
+      .header("Cache-Control", "private, no-store")
       .code(200)
       .send(ok({ items }));
   } catch (e: unknown) {
@@ -1203,22 +1187,24 @@ app.post<{
     }
 
     const lines = parsePromoCodePreviewLines(request.body.lines);
-    const user = await readOptionalCustomerUser({
+    const user = await requireCustomerUser({
       headers: request.headers as Record<string, unknown>,
       initDataFallback:
         typeof request.body.initData === "string" ? request.body.initData : undefined,
     });
 
-    const personalCoupon = user
-      ? await previewCoupon({ couponId: code, tgUserId: user.id, orderTotal: total })
-      : null;
+    const personalCoupon = await previewCoupon({
+      couponId: code,
+      tgUserId: user.id,
+      orderTotal: total,
+    });
     const result =
       personalCoupon ??
       (await previewPromoCode({
         code,
         orderTotal: total,
         lines,
-        tgUserId: user?.id ?? null,
+        tgUserId: user.id,
       }));
     return reply.code(200).send(ok(result));
   } catch (e: unknown) {

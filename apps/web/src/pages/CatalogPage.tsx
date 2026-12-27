@@ -4,6 +4,7 @@ import { ArrowUpRight, BadgePercent, Check, Gift, Heart } from "lucide-react";
 import { Link } from "react-router-dom";
 import { trackProductEvent } from "../analytics/productAnalytics";
 import { useCustomerAuth } from "../auth/CustomerAuthProvider";
+import { useTelegram } from "../telegram/TelegramProvider";
 import { ProductImagePreview } from "../components/ProductImagePreview";
 import { VVO_ENABLED } from "../config";
 import { PRODUCTS } from "../data/products";
@@ -991,6 +992,8 @@ function mapCatalogLoadError(error: unknown): CatalogLoadError {
 export function CatalogPage({ mode = "catalog" }: { mode?: CatalogPageMode } = {}) {
   const { state, dispatch } = useAppState();
   const { user: websiteUser } = useCustomerAuth();
+  const { isTelegram, webApp } = useTelegram();
+  const hasCustomerSession = isTelegram || websiteUser !== null || import.meta.env.DEV;
   const orderEditSessionActive = state.orderEditSession !== null;
 
   useEffect(() => {
@@ -1027,7 +1030,11 @@ export function CatalogPage({ mode = "catalog" }: { mode?: CatalogPageMode } = {
       }
       return fetchCatalog(citySlug, { includePromos });
     },
-    enabled: supabaseEnabled && state.city !== null,
+    enabled:
+      supabaseEnabled &&
+      state.city !== null &&
+      state.isAdultConfirmed &&
+      hasCustomerSession,
   });
   const supabaseCatalog = catalogQuery.data ?? { items: [], promoItems: [] };
   const loading = supabaseEnabled && catalogQuery.isPending;
@@ -1047,13 +1054,22 @@ export function CatalogPage({ mode = "catalog" }: { mode?: CatalogPageMode } = {
     });
   };
   const recommendationQuery = useQuery({
-    queryKey: ["recommendations", state.city, websiteUser?.id ?? "anonymous"] as const,
+    queryKey: [
+      "recommendations",
+      state.city,
+      websiteUser?.id ?? webApp.initDataUnsafe?.user?.id ?? "anonymous",
+    ] as const,
     queryFn: ({ queryKey }) => {
       const [, citySlug] = queryKey;
       if (!citySlug) throw new Error("City is not selected");
       return fetchProductRecommendations(citySlug);
     },
-    enabled: supabaseEnabled && state.city !== null && mode === "catalog",
+    enabled:
+      supabaseEnabled &&
+      state.city !== null &&
+      state.isAdultConfirmed &&
+      hasCustomerSession &&
+      mode === "catalog",
     staleTime: 2 * 60 * 1000,
   });
   const resolvedRecommendations = useMemo<CatalogItem[] | null>(() => {

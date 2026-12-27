@@ -336,12 +336,12 @@ create index if not exists admin_change_versions_kind_created_at_idx
   on public.admin_change_versions (kind, created_at desc);
 
 -- ===== Grants (PostgREST roles) =====
--- Supabase обычно настраивает default privileges, но явные GRANT делают поведение предсказуемым:
--- anon/authenticated могут только читать публичный каталог (cities/products/inventory).
+-- Каталог читается через backend только после проверки Telegram initData или
+-- серверной проверки Supabase-сессии сайта. Публичный anon API его не выдаёт.
 grant usage on schema public to anon, authenticated;
-grant select on public.cities to anon, authenticated;
-grant select on public.products to anon, authenticated;
-grant select on public.inventory to anon, authenticated;
+revoke all on public.cities from anon, authenticated;
+revoke all on public.products from anon, authenticated;
+revoke all on public.inventory from anon, authenticated;
 revoke all on public.promo_products from anon, authenticated;
 revoke all on public.promotion_rules from anon, authenticated;
 revoke all on public.promo_codes from anon, authenticated;
@@ -374,35 +374,11 @@ alter table public.order_inventory_reservations enable row level security;
 alter table public.admins enable row level security;
 alter table public.admin_change_versions enable row level security;
 
--- ===== Policies (public read-only catalog) =====
+-- ===== Policies =====
 
 drop policy if exists "Public read cities" on public.cities;
-create policy "Public read cities"
-  on public.cities
-  for select
-  to anon, authenticated
-  using (true);
-
 drop policy if exists "Public read active products" on public.products;
-create policy "Public read active products"
-  on public.products
-  for select
-  to anon, authenticated
-  using (is_active = true);
-
 drop policy if exists "Public read inventory for active products" on public.inventory;
-create policy "Public read inventory for active products"
-  on public.inventory
-  for select
-  to anon, authenticated
-  using (
-    exists (
-      select 1
-      from public.products p
-      where p.id = inventory.product_id
-        and p.is_active = true
-    )
-  );
 
 drop policy if exists "Public read active promo products" on public.promo_products;
 drop policy if exists "Public read active promotion rules" on public.promotion_rules;
