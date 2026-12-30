@@ -111,9 +111,10 @@ export function Layout() {
 
     setExitingEditMode(true);
     try {
-      if (session.source !== "admin") {
-        await apiDelete(`/api/orders/${session.orderId}/edit-session`);
-      }
+      const endpoint = session.source === "admin"
+        ? `/api/admin/orders/${session.orderId}/edit-session`
+        : `/api/orders/${session.orderId}/edit-session`;
+      await apiDelete(endpoint);
     } catch {
       // Keep local exit resilient even if backend cleanup fails.
     } finally {

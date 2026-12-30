@@ -67,7 +67,11 @@ begin
   if v_order.status not in ('new', 'processing') then
     raise exception using errcode = 'P0001', message = 'ORDER_COMPLETION_CONFLICT';
   end if;
-  if v_order.edit_session_expires_at is not null and v_order.edit_session_expires_at > now() then
+  -- Treat only short-lived sessions as active. Older admin sessions used a
+  -- 100-year expiry and must not permanently block completion/cancellation.
+  if v_order.edit_session_expires_at is not null
+     and v_order.edit_session_expires_at > now()
+     and v_order.edit_session_expires_at <= now() + interval '31 minutes' then
     raise exception using errcode = 'P0001', message = 'ORDER_EDIT_IN_PROGRESS';
   end if;
   if v_order.city_id is null then
@@ -303,7 +307,9 @@ begin
   if v_order.status = 'done' then
     raise exception using errcode = 'P0001', message = 'ORDER_FINAL';
   end if;
-  if v_order.edit_session_expires_at is not null and v_order.edit_session_expires_at > now() then
+  if v_order.edit_session_expires_at is not null
+     and v_order.edit_session_expires_at > now()
+     and v_order.edit_session_expires_at <= now() + interval '31 minutes' then
     raise exception using errcode = 'P0001', message = 'ORDER_EDIT_IN_PROGRESS';
   end if;
 

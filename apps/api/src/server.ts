@@ -90,7 +90,7 @@ type SuccessResponse = {
 type CitySlug = "vvo" | "blg";
 const DELIVERY_PRICING_ALLOWED_TG_USER_ID = 1208488286;
 const DEV_FALLBACK_TG_USER_ID = 42;
-const ADMIN_ORDER_EDIT_SESSION_MS = 100 * 365 * 24 * 60 * 60 * 1_000;
+const ADMIN_ORDER_EDIT_SESSION_MS = 30 * 60 * 1_000;
 const BLG_DELIVERY_ORIGIN = { lat: 50.258119, lon: 127.534845 };
 const PRODUCT_ANALYTICS_EVENT_NAMES = [
   "app_open",
@@ -1757,6 +1757,25 @@ app.put<{
         : "Unexpected error";
 
     request.log.error({ err: e }, "Admin start edit session request failed");
+    return reply.code(statusCode).send({ ok: false, error: { code, message } });
+  }
+});
+
+app.delete<{
+  Params: { orderId: string };
+  Reply: ApiSuccess<{ stopped: true }> | ErrorResponse;
+}>("/api/admin/orders/:orderId/edit-session", async (request, reply) => {
+  try {
+    const orderId = request.params.orderId?.trim() ?? "";
+    if (!orderId) throw new HttpError(400, "BAD_REQUEST", "orderId is required");
+    await requireAdmin(request);
+    await stopOrderEditSession({ orderId });
+    return reply.code(200).send(ok({ stopped: true }));
+  } catch (e: unknown) {
+    const statusCode = isHttpError(e) ? e.statusCode : 500;
+    const code = isHttpError(e) ? e.code : "INTERNAL";
+    const message = isHttpError(e) ? e.message : e instanceof Error ? e.message : "Unexpected error";
+    request.log.error({ err: e }, "Admin stop edit session request failed");
     return reply.code(statusCode).send({ ok: false, error: { code, message } });
   }
 });
