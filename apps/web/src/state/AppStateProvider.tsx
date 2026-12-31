@@ -10,6 +10,7 @@ import {
 import { VVO_ENABLED } from "../config";
 
 export type City = "vvo" | "blg";
+const DEFAULT_CITY: City = "blg";
 
 export type CartItem = {
   productId: string;
@@ -112,7 +113,7 @@ const STORAGE_KEY = "miniapp.state.v1";
 
 const initialState: AppState = {
   isAdultConfirmed: false,
-  city: null,
+  city: DEFAULT_CITY,
   cartCity: null,
   cart: [],
   favorites: [],
@@ -262,7 +263,7 @@ function loadStateFromStorage(): AppState {
       typeof parsed.isAdultConfirmed === "boolean"
         ? parsed.isAdultConfirmed
         : initialState.isAdultConfirmed;
-    const city = parsed.city === null || isEnabledCity(parsed.city) ? parsed.city : null;
+    const city = isEnabledCity(parsed.city) ? parsed.city : DEFAULT_CITY;
     const cartCity =
       parsed.cartCity === null || isEnabledCity(parsed.cartCity) ? parsed.cartCity : null;
 
@@ -292,7 +293,7 @@ function loadStateFromStorage(): AppState {
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "adult/confirm":
-      return { ...state, isAdultConfirmed: true };
+      return { ...state, isAdultConfirmed: true, city: state.city ?? DEFAULT_CITY };
     case "city/set":
       if (!isEnabledCity(action.city)) {
         return state;

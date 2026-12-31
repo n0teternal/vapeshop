@@ -1,17 +1,15 @@
+import { config } from "../config.js";
 import type { TelegramReplyMarkup } from "../telegram/api.js";
 import {
   buildConversationRequestButton,
   buildConversationRequestConfirmButton,
 } from "./conversationRequest.js";
 import { formatDeliveryMethodLabel } from "./deliveryMethod.js";
-import { parseOrderComment } from "./orderComment.js";
 
 export type OrderStatus = "new" | "processing" | "done" | "cancelled";
 export type OrderPaymentMethod = "cash" | "card";
 
 export type CitySlug = "vvo" | "blg";
-
-export type TgUser = { id: number; username: string | null };
 
 export type OrderLine = {
   title: string;
@@ -34,9 +32,8 @@ type TelegramOrderActionsView = "main" | "done_confirm" | "cancel_confirm" | "co
 type OrderMessageBaseParams = {
   cityName: string;
   citySlug: CitySlug;
-  tgUser: TgUser;
+  createdAt: string;
   deliveryMethod: string;
-  comment: string | null;
   lines: OrderLine[];
   totalPrice: number;
   discountApplied?: boolean;
@@ -108,58 +105,26 @@ function shortOrderId(orderId: string): string {
   return orderId.slice(-6).toUpperCase();
 }
 
-function normalizeTelegramUsername(username: string | null): string | null {
-  if (!username) return null;
-  const normalized = username.trim().replace(/^@+/, "");
-  return normalized.length > 0 ? normalized : null;
+function getAdminMiniAppUrl(orderId: string): string | null {
+  const botUsername = config.telegram.botUsername?.trim().replace(/^@+/, "") ?? "";
+  const miniAppShortName =
+    config.telegram.miniAppShortName?.trim().replace(/^\/+|\/+$/g, "") ?? "";
+  if (!botUsername || !miniAppShortName) return null;
+  return `https://t.me/${botUsername}/${miniAppShortName}?startapp=order_${encodeURIComponent(orderId)}`;
 }
 
-function formatDeliveryDateLabel(value: string): string {
-  const [year, month, day] = value.split("-");
-  if (!year || !month || !day) return value;
-  return `${day}.${month}.${year}`;
-}
-
-function formatAdminAddress(value: string): string {
-  return value
-    .replace(/^Россия,\s*/i, "")
-    .replace(/^Амурская область,\s*/i, "")
-    .replace(/^Благовещенск,\s*/i, "")
-    .trim();
-}
-
-function buildCommentPart(comment: string | null): string {
-  if (!comment) return "";
-
-  const parsed = parseOrderComment(comment);
-  const lines: string[] = [];
-  if (parsed.phone) {
-    lines.push(`Телефон: ${escapeHtml(parsed.phone)}`);
-  }
-  if (parsed.address) {
-    lines.push(`Адрес: ${escapeHtml(formatAdminAddress(parsed.address))}`);
-  }
-  if (parsed.deliveryDate) {
-    lines.push(`Дата доставки: ${escapeHtml(formatDeliveryDateLabel(parsed.deliveryDate))}`);
-  }
-  if (parsed.deliveryTimeSlot) {
-    lines.push(`Время доставки: ${escapeHtml(parsed.deliveryTimeSlot)}`);
-  }
-  if (parsed.comment) {
-    lines.push(`Комментарий: ${escapeHtml(parsed.comment)}`);
-  }
-
-  return lines.length > 0 ? `\n${lines.join("\n")}` : "";
+function formatOrderCreatedAt(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Asia/Vladivostok",
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(parsed);
 }
 
 function buildOrderBody(params: OrderMessageBaseParams): string {
   const cityLine = `${escapeHtml(params.cityName)} (${params.citySlug.toUpperCase()})`;
-  const normalizedUsername = normalizeTelegramUsername(params.tgUser.username);
-  const userLine = normalizedUsername
-    ? `@${escapeHtml(normalizedUsername)} (${params.tgUser.id})`
-    : params.tgUser.id > 0
-      ? `${params.tgUser.id}`
-      : "Сайт (аккаунт)";
 
   const itemsLines = params.lines
     .map((line) => `• ${escapeHtml(line.title)} ×${line.qty} — ${formatRub(line.unitPrice)}`)
@@ -192,7 +157,6 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
   }
   const discountsPart = discountLines.length > 0 ? `\n${discountLines.join("\n")}` : "";
 
-  const commentPart = buildCommentPart(params.comment);
   const promotionBadgePart =
     promotionDiscountAmount > 0 ? `<b>\u0410\u041a\u0426\u0418\u042f!</b>\n` : "";
   const totalSuffix =
@@ -204,8 +168,8 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
 
   return (
     `Город: ${cityLine}\n` +
-    `Юзер: ${userLine}\n` +
     `Заказ: <b>#${escapeHtml(shortOrderId(params.orderId))}</b>\n\n` +
+    `Создан: ${escapeHtml(formatOrderCreatedAt(params.createdAt))}\n` +
     promotionBadgePart +
     `<b>Позиции</b>\n` +
     `${itemsLines}${discountsPart}\n\n` +
@@ -213,8 +177,7 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
     `Получение: ${escapeHtml(formatDeliveryMethodLabel(params.deliveryMethod))}` +
     paymentPart +
     closerPart +
-    commentPart +
-    `\n\nUUID: <code>${escapeHtml(params.orderId)}</code>`
+    `\nКонтактные данные и комментарий — в админке.`
   );
 }
 
@@ -237,6 +200,10 @@ export function buildOrderTelegramMessage(
     actionPromptPrefix +
     `<b>Новый заказ</b>\n` +
     buildOrderBody(params);
+  const adminMiniAppUrl = getAdminMiniAppUrl(params.orderId);
+  const adminKeyboardRow = adminMiniAppUrl
+    ? [[{ text: "Открыть админку", url: adminMiniAppUrl }]]
+    : [];
   const inline_keyboard =
     actionsView === "contact_confirm"
       ? [
@@ -276,6 +243,7 @@ export function buildOrderTelegramMessage(
                     ],
                   ]
             : []),
+          ...adminKeyboardRow,
           [buildConversationRequestButton(params.orderId)],
         ];
 

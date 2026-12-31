@@ -642,7 +642,7 @@ export async function createOrder(params: {
   const { data: createdOrder, error: orderError } = await supabase
     .from("orders")
     .insert(orderRow)
-    .select("id")
+    .select("id,created_at")
     .single();
 
   if (orderError) {
@@ -774,9 +774,8 @@ export async function createOrder(params: {
       status: "new",
       cityName: city.name,
       citySlug: params.payload.citySlug,
-      tgUser: effectiveTgUser,
+      createdAt: createdOrder.created_at,
       deliveryMethod: params.payload.deliveryMethod,
-      comment: orderComment,
       lines,
       totalPrice: totalAfterDiscount,
       promotionDiscountAmount,

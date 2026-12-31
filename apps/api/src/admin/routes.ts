@@ -4428,6 +4428,7 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
         const querySchema = z.object({
           status: z.enum(["new", "processing", "done", "cancelled"]).optional(),
           limit: z.coerce.number().int().min(1).max(200).optional(),
+          orderId: z.string().uuid().optional(),
         });
 
         const parsedQuery = querySchema.safeParse(request.query);
@@ -4437,16 +4438,20 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
 
         const status = parsedQuery.data.status ?? "new";
         const limit = parsedQuery.data.limit ?? 50;
+        const orderId = parsedQuery.data.orderId;
         const supabase = createServiceSupabaseClient();
 
-        const { data: orders, error: ordersError } = await supabase
+        const ordersQuery = supabase
           .from("orders")
           .select(
             "id,created_at,status,city_id,tg_user_id,tg_username,delivery_method,comment,total_price,total_before_discount,total_after_discount,promotion_discount_amount,discount_amount,coupon_id,coupon_discount_amount,payment_method,seller_id,edited_at",
-          )
-          .eq("status", status)
-          .order("created_at", { ascending: false })
-          .limit(limit);
+          );
+        const { data: orders, error: ordersError } = orderId
+          ? await ordersQuery.eq("id", orderId).limit(1)
+          : await ordersQuery
+              .eq("status", status)
+              .order("created_at", { ascending: false })
+              .limit(limit);
 
         if (ordersError) {
           throw new HttpError(500, "DB", `Failed to load orders: ${ordersError.message}`);

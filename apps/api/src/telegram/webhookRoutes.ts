@@ -1055,6 +1055,7 @@ export async function registerTelegramWebhookRoutes(app: FastifyInstance): Promi
     type OrderRow = {
       id: string;
       status: string;
+      created_at: string;
       city_id: number | null;
       tg_user_id: number;
       tg_username: string | null;
@@ -1072,7 +1073,7 @@ export async function registerTelegramWebhookRoutes(app: FastifyInstance): Promi
     };
 
     const selectCols =
-      "id,status,city_id,tg_user_id,tg_username,delivery_method,comment,total_price,discount_amount,promotion_discount_amount,coupon_id,coupon_discount_amount,notify_chat_id,notify_message_id,notify_targets,edited_at";
+      "id,status,created_at,city_id,tg_user_id,tg_username,delivery_method,comment,total_price,discount_amount,promotion_discount_amount,coupon_id,coupon_discount_amount,notify_chat_id,notify_message_id,notify_targets,edited_at";
 
     let order: OrderRow | null = null;
 
@@ -1397,9 +1398,8 @@ export async function registerTelegramWebhookRoutes(app: FastifyInstance): Promi
             : "main",
       cityName: city.name,
       citySlug,
-      tgUser: { id: order.tg_user_id, username: order.tg_username },
+      createdAt: order.created_at,
       deliveryMethod: order.delivery_method,
-      comment: order.comment,
       lines,
       totalPrice,
       promotionDiscountAmount,

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ApiError,
   apiDelete,
@@ -3355,7 +3355,10 @@ function AdminProductsManager() {
 
 function AdminOrdersView() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focusedOrderId = searchParams.get("orderId");
   const { state, dispatch } = useAppState();
+  const focusedOrderRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<OrderStatus>("new");
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
@@ -3369,13 +3372,18 @@ function AdminOrdersView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (nextStatus: OrderStatus): Promise<void> => {
+  const load = useCallback(async (
+    nextStatus: OrderStatus,
+    orderId: string | null = null,
+  ): Promise<void> => {
     setLoading(true);
     setError(null);
+    if (orderId) setOrders([]);
     try {
-      const data = await apiGet<Order[]>(
-        `/api/admin/orders?status=${nextStatus}&limit=${ORDERS_PAGE_SIZE}`,
-      );
+      const query = orderId
+        ? `orderId=${encodeURIComponent(orderId)}`
+        : `status=${nextStatus}&limit=${ORDERS_PAGE_SIZE}`;
+      const data = await apiGet<Order[]>(`/api/admin/orders?${query}`);
       setOrders(data);
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : "Ошибка загрузки";
@@ -3386,8 +3394,14 @@ function AdminOrdersView() {
   }, []);
 
   useEffect(() => {
-    void load(status);
-  }, [status, load]);
+    void load(status, focusedOrderId);
+  }, [status, focusedOrderId, load]);
+
+  useEffect(() => {
+    if (!loading && focusedOrderId && orders.some((order) => order.id === focusedOrderId)) {
+      focusedOrderRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [focusedOrderId, loading, orders]);
 
   function beginCompletion(order: Order): void {
     setError(null);
@@ -3436,7 +3450,7 @@ function AdminOrdersView() {
       if (nextStatus === "new" && status !== "new") {
         setStatus("new");
       } else {
-        await load(status);
+        await load(status, focusedOrderId);
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Не удалось обновить заказ");
@@ -3502,10 +3516,23 @@ function AdminOrdersView() {
         <div className="flex min-w-max items-center justify-between gap-4">
           <div className="text-lg font-semibold">Заказы</div>
           <div className="flex items-center gap-2">
+            {focusedOrderId ? (
+              <button
+                type="button"
+                className="rounded-xl border border-border/70 bg-card/90 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/55"
+                onClick={() => {
+                  const nextParams = new URLSearchParams(searchParams);
+                  nextParams.delete("orderId");
+                  setSearchParams(nextParams, { replace: true });
+                }}
+              >
+                Все заказы
+              </button>
+            ) : null}
             <select
               className="h-10 rounded-xl border border-border/70 bg-card/90 px-3 text-sm font-semibold"
               value={status}
-              disabled={loading}
+              disabled={loading || Boolean(focusedOrderId)}
               onChange={(e) => {
                 const v = e.target.value;
                 setStatus(v === "done" ? "done" : v === "cancelled" ? "cancelled" : v === "processing" ? "processing" : "new");
@@ -3522,7 +3549,7 @@ function AdminOrdersView() {
             <button
               type="button"
               className="rounded-xl border border-border/70 bg-card/90 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/55"
-              onClick={() => void load(status)}
+              onClick={() => void load(status, focusedOrderId)}
               disabled={loading}
             >
               Обновить
@@ -3541,12 +3568,17 @@ function AdminOrdersView() {
           <div className="h-24 animate-pulse rounded-2xl bg-muted/60" />
           <div className="h-24 animate-pulse rounded-2xl bg-muted/60" />
         </div>
+      ) : focusedOrderId && orders.length === 0 ? (
+        <div className="mt-3 text-sm text-muted-foreground">
+          Заказ не найден или у вас нет доступа к нему.
+        </div>
       ) : orders.length === 0 ? (
         <div className="mt-3 text-sm text-muted-foreground">Пусто</div>
       ) : (
         <div className="mt-3 grid min-w-0 gap-3">
           {orders.map((o) => (
-            <Card key={o.id}>
+            <div key={o.id} ref={o.id === focusedOrderId ? focusedOrderRef : undefined}>
+              <Card>
               <div className="mb-3 rounded-xl border border-primary/20 bg-primary/[0.04] px-3 py-2 text-xs text-muted-foreground">
                 <span className="font-semibold text-foreground">#{o.id.slice(-6).toUpperCase()}</span>
                 {" · "}{o.city_name ?? o.city_slug?.toUpperCase() ?? "Город не указан"}
@@ -3754,7 +3786,8 @@ function AdminOrdersView() {
                   </div>
                 ) : null}
               </div>
-            </Card>
+              </Card>
+            </div>
           ))}
         </div>
       )}
