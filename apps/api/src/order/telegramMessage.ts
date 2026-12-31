@@ -126,10 +126,6 @@ function formatOrderCreatedAt(value: string): string {
 function buildOrderBody(params: OrderMessageBaseParams): string {
   const cityLine = `${escapeHtml(params.cityName)} (${params.citySlug.toUpperCase()})`;
 
-  const itemsLines = params.lines
-    .map((line) => `• ${escapeHtml(line.title)} ×${line.qty} — ${formatRub(line.unitPrice)}`)
-    .join("\n");
-
   const paymentPart = params.paymentMethod
     ? `\n\u041e\u043f\u043b\u0430\u0442\u0430: <b>${escapeHtml(formatOrderPaymentMethodLabel(params.paymentMethod))}</b>`
     : "";
@@ -171,8 +167,7 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
     `Заказ: <b>#${escapeHtml(shortOrderId(params.orderId))}</b>\n\n` +
     `Создан: ${escapeHtml(formatOrderCreatedAt(params.createdAt))}\n` +
     promotionBadgePart +
-    `<b>Позиции</b>\n` +
-    `${itemsLines}${discountsPart}\n\n` +
+    `${discountsPart}\n\n` +
     `<b>Итого:</b> ${formatRub(params.totalPrice)}${totalSuffix}\n` +
     `Получение: ${escapeHtml(formatDeliveryMethodLabel(params.deliveryMethod))}` +
     paymentPart +
