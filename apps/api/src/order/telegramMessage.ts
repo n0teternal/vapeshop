@@ -1,5 +1,5 @@
 import { config } from "../config.js";
-import type { TelegramReplyMarkup } from "../telegram/api.js";
+import type { TelegramInlineKeyboardButton, TelegramReplyMarkup } from "../telegram/api.js";
 import {
   buildConversationRequestButton,
   buildConversationRequestConfirmButton,
@@ -105,12 +105,19 @@ function shortOrderId(orderId: string): string {
   return orderId.slice(-6).toUpperCase();
 }
 
-function getAdminMiniAppUrl(orderId: string): string | null {
+function getAdminMiniAppButton(orderId: string): TelegramInlineKeyboardButton | null {
+  const webappUrl = config.webappUrl?.trim();
+  if (webappUrl) {
+    const url = new URL(`/admin?orderId=${encodeURIComponent(orderId)}`, webappUrl).toString();
+    return { text: "Открыть админку", web_app: { url } };
+  }
+
   const botUsername = config.telegram.botUsername?.trim().replace(/^@+/, "") ?? "";
   const miniAppShortName =
     config.telegram.miniAppShortName?.trim().replace(/^\/+|\/+$/g, "") ?? "";
   if (!botUsername || !miniAppShortName) return null;
-  return `https://t.me/${botUsername}/${miniAppShortName}?startapp=order_${encodeURIComponent(orderId)}`;
+  const url = `https://t.me/${botUsername}/${miniAppShortName}?startapp=order_${encodeURIComponent(orderId)}`;
+  return { text: "Открыть админку", url };
 }
 
 function formatOrderCreatedAt(value: string): string {
@@ -195,10 +202,8 @@ export function buildOrderTelegramMessage(
     actionPromptPrefix +
     `<b>Новый заказ</b>\n` +
     buildOrderBody(params);
-  const adminMiniAppUrl = getAdminMiniAppUrl(params.orderId);
-  const adminKeyboardRow = adminMiniAppUrl
-    ? [[{ text: "Открыть админку", url: adminMiniAppUrl }]]
-    : [];
+  const adminMiniAppButton = getAdminMiniAppButton(params.orderId);
+  const adminKeyboardRow = adminMiniAppButton ? [[adminMiniAppButton]] : [];
   const inline_keyboard =
     actionsView === "contact_confirm"
       ? [

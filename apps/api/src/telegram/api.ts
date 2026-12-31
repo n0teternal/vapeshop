@@ -1,5 +1,6 @@
 export type TelegramInlineKeyboardButton =
   | { text: string; url: string }
+  | { text: string; web_app: { url: string } }
   | { text: string; callback_data: string }
   | { text: string; copy_text: { text: string } };
 
