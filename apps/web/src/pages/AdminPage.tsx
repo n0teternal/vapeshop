@@ -3459,6 +3459,20 @@ function AdminOrdersView() {
     }
   }
 
+  async function refreshOrderTelegramNotification(order: Order): Promise<void> {
+    setActionOrderId(order.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiPut(`/api/admin/orders/${order.id}/status`, { status: order.status });
+      setNotice("Сообщение в Telegram обновлено.");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Не удалось обновить сообщение в Telegram");
+    } finally {
+      setActionOrderId(null);
+    }
+  }
+
   async function handleStartEdit(order: Order): Promise<void> {
     if (state.orderEditSession?.source === "admin" && state.orderEditSession.orderId === order.id) {
       navigate("/cart", { replace: false });
@@ -3614,6 +3628,15 @@ function AdminOrdersView() {
 
                 <div className="flex items-center gap-2">
                   {o.status !== "done" && o.status !== "cancelled" ? (
+                    <>
+                    <button
+                      type="button"
+                      className="rounded-xl border border-border/70 bg-card/90 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/55 disabled:opacity-60"
+                      disabled={loading || actionOrderId !== null}
+                      onClick={() => void refreshOrderTelegramNotification(o)}
+                    >
+                      {actionOrderId === o.id ? "..." : "Обновить уведомление"}
+                    </button>
                     <button
                       type="button"
                       className="rounded-xl border border-primary/45 bg-primary/15 px-3 py-2 text-xs font-semibold text-primary hover:bg-primary/25 disabled:cursor-not-allowed disabled:border-slate-600 disabled:bg-slate-700/40 disabled:text-slate-400"
@@ -3622,6 +3645,7 @@ function AdminOrdersView() {
                     >
                       {editingOrderId === o.id ? "..." : "Редактировать"}
                     </button>
+                    </>
                   ) : null}
                 </div>
               </div>
