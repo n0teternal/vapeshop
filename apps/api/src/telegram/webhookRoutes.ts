@@ -5,6 +5,7 @@ import { isHttpError } from "../httpError.js";
 import { processOrderCashback } from "../loyalty/service.js";
 import { cancelOrderAndRestoreInventory } from "../order/cancelOrder.js";
 import { buildCustomerConversationRequestMessage } from "../order/conversationRequest.js";
+import { parseOrderComment } from "../order/orderComment.js";
 import {
   buildStaffSelectionMessage,
   buildOrderTelegramMessage,
@@ -1379,6 +1380,7 @@ export async function registerTelegramWebhookRoutes(app: FastifyInstance): Promi
         : numberFromUnknown(order.coupon_discount_amount);
     const orderStatus = parseOrderStatus(order.status);
     const isEdited = typeof order.edited_at === "string" && order.edited_at.trim().length > 0;
+    const parsedOrderComment = parseOrderComment(order.comment);
 
     const telegramMessage = buildOrderTelegramMessage({
       status: orderStatus,
@@ -1400,6 +1402,8 @@ export async function registerTelegramWebhookRoutes(app: FastifyInstance): Promi
       citySlug,
       createdAt: order.created_at,
       deliveryMethod: order.delivery_method,
+      deliveryDate: parsedOrderComment.deliveryDate,
+      deliveryTimeSlot: parsedOrderComment.deliveryTimeSlot,
       lines,
       totalPrice,
       promotionDiscountAmount,

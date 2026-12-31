@@ -13,6 +13,7 @@ import {
   type OrderPaymentMethod,
   type OrderStatus,
 } from "./telegramMessage.js";
+import { parseOrderComment } from "./orderComment.js";
 import { sendOrderNotificationToChats } from "./sendOrderNotification.js";
 import { isPrivateTestOrder, privateTestOrderChatIds } from "./testOrderNotifications.js";
 
@@ -212,6 +213,8 @@ async function loadOrderContext(orderId: string, logger?: LoggerLike): Promise<{
   sellerName: string | null;
   city: { id: number; name: string; slug: string };
   citySlug: CitySlug;
+  deliveryDate: string | null;
+  deliveryTimeSlot: string | null;
   lines: Array<{ title: string; qty: number; unitPrice: number }>;
   totalPrice: number;
   discountAmount: number;
@@ -237,6 +240,7 @@ async function loadOrderContext(orderId: string, logger?: LoggerLike): Promise<{
   }
 
   const order = orderData as unknown as OrderRow;
+  const parsedOrderComment = parseOrderComment(order.comment);
   if (order.city_id === null) {
     throw new Error(`Order ${order.id} has null city_id`);
   }
@@ -318,6 +322,8 @@ async function loadOrderContext(orderId: string, logger?: LoggerLike): Promise<{
     sellerName,
     city,
     citySlug,
+    deliveryDate: parsedOrderComment.deliveryDate,
+    deliveryTimeSlot: parsedOrderComment.deliveryTimeSlot,
     lines,
     totalPrice: numberFromUnknown(order.total_price),
     discountAmount:
@@ -389,6 +395,8 @@ export async function syncFinalOrderTelegramState(params: {
     citySlug: context.citySlug,
     createdAt: context.order.created_at,
     deliveryMethod: context.order.delivery_method,
+    deliveryDate: context.deliveryDate,
+    deliveryTimeSlot: context.deliveryTimeSlot,
     lines: context.lines,
     totalPrice: context.totalPrice,
     promotionDiscountAmount: context.promotionDiscountAmount,
@@ -418,6 +426,8 @@ export async function syncFinalOrderTelegramState(params: {
     citySlug: context.citySlug,
     createdAt: context.order.created_at,
     deliveryMethod: context.order.delivery_method,
+    deliveryDate: context.deliveryDate,
+    deliveryTimeSlot: context.deliveryTimeSlot,
     lines: context.lines,
     totalPrice: context.totalPrice,
     promotionDiscountAmount: context.promotionDiscountAmount,
@@ -643,6 +653,8 @@ export async function resendNewOrderNotificationWithControls(params: {
     citySlug: context.citySlug,
     createdAt: context.order.created_at,
     deliveryMethod: context.order.delivery_method,
+    deliveryDate: context.deliveryDate,
+    deliveryTimeSlot: context.deliveryTimeSlot,
     lines: context.lines,
     totalPrice: context.totalPrice,
     promotionDiscountAmount: context.promotionDiscountAmount,
@@ -725,6 +737,8 @@ export async function syncEditedOrderTelegramState(params: {
     citySlug: context.citySlug,
     createdAt: context.order.created_at,
     deliveryMethod: context.order.delivery_method,
+    deliveryDate: context.deliveryDate,
+    deliveryTimeSlot: context.deliveryTimeSlot,
     lines: context.lines,
     totalPrice: context.totalPrice,
     promotionDiscountAmount: context.promotionDiscountAmount,

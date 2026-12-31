@@ -776,6 +776,8 @@ export async function createOrder(params: {
       citySlug: params.payload.citySlug,
       createdAt: createdOrder.created_at,
       deliveryMethod: params.payload.deliveryMethod,
+      deliveryDate: params.payload.deliveryDate,
+      deliveryTimeSlot: params.payload.deliveryTimeSlot,
       lines,
       totalPrice: totalAfterDiscount,
       promotionDiscountAmount,

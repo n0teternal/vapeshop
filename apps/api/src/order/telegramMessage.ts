@@ -34,6 +34,8 @@ type OrderMessageBaseParams = {
   citySlug: CitySlug;
   createdAt: string;
   deliveryMethod: string;
+  deliveryDate?: string | null;
+  deliveryTimeSlot?: string | null;
   lines: OrderLine[];
   totalPrice: number;
   discountApplied?: boolean;
@@ -120,18 +122,27 @@ function getAdminMiniAppButton(orderId: string): TelegramInlineKeyboardButton | 
   return { text: "Открыть админку", url };
 }
 
-function formatOrderCreatedAt(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat("ru-RU", {
-    timeZone: "Asia/Vladivostok",
-    dateStyle: "short",
-    timeStyle: "short",
-  }).format(parsed);
+function formatRequestedDelivery(
+  date: string | null | undefined,
+  timeSlot: string | null | undefined,
+): string | null {
+  const trimmedDate = date?.trim() ?? "";
+  const trimmedTimeSlot = timeSlot?.trim() ?? "";
+  if (!trimmedDate && !trimmedTimeSlot) return null;
+
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmedDate);
+  const formattedDate = dateMatch
+    ? `${dateMatch[3]}.${dateMatch[2]}.${dateMatch[1]}`
+    : trimmedDate;
+  return [formattedDate, trimmedTimeSlot].filter(Boolean).join(", ");
 }
 
 function buildOrderBody(params: OrderMessageBaseParams): string {
   const cityLine = `${escapeHtml(params.cityName)} (${params.citySlug.toUpperCase()})`;
+  const requestedDelivery = formatRequestedDelivery(
+    params.deliveryDate,
+    params.deliveryTimeSlot,
+  );
 
   const paymentPart = params.paymentMethod
     ? `\n\u041e\u043f\u043b\u0430\u0442\u0430: <b>${escapeHtml(formatOrderPaymentMethodLabel(params.paymentMethod))}</b>`
@@ -159,6 +170,9 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
     discountLines.push(`\u0411\u0430\u043b\u043b\u044b: -${formatRub(pointsDiscountAmount)}`);
   }
   const discountsPart = discountLines.length > 0 ? `\n${discountLines.join("\n")}` : "";
+  const requestedDeliveryPart = requestedDelivery
+    ? `Желаемая доставка: ${escapeHtml(requestedDelivery)}\n`
+    : "";
 
   const promotionBadgePart =
     promotionDiscountAmount > 0 ? `<b>\u0410\u041a\u0426\u0418\u042f!</b>\n` : "";
@@ -171,8 +185,9 @@ function buildOrderBody(params: OrderMessageBaseParams): string {
 
   return (
     `Город: ${cityLine}\n` +
-    `Заказ: <b>#${escapeHtml(shortOrderId(params.orderId))}</b>\n\n` +
-    `Создан: ${escapeHtml(formatOrderCreatedAt(params.createdAt))}\n` +
+    `Заказ: <b>#${escapeHtml(shortOrderId(params.orderId))}</b>\n` +
+    requestedDeliveryPart +
+    "\n" +
     promotionBadgePart +
     `${discountsPart}\n\n` +
     `<b>Итого:</b> ${formatRub(params.totalPrice)}${totalSuffix}\n` +
